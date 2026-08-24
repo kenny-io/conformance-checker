@@ -66,6 +66,12 @@ export interface RunReport {
   };
   /** Phase 2 — crafted deliveries at the developer's webhook URL. */
   checks: CheckResult[];
+  /**
+   * True when a precondition failed and Phase 2 was abandoned. `checks` then holds
+   * exactly one entry explaining why, and the run carries NO conformance verdict —
+   * consumers must not read an empty fail count as a clean bill of health.
+   */
+  blocked?: boolean;
   summary: {
     pass: number;
     fail: number;

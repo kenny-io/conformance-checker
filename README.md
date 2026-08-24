@@ -112,7 +112,10 @@ With a test key, it exercises seven endpoints and prints the trace:
 | `POST /transferrecipient` | payouts path |
 | `POST /refund` | attempted against an unpaid transaction; the rejection text *is* the finding |
 
-Three checks read real responses rather than assuming anything: `abandoned-terminal`
+Three checks read real responses rather than assuming anything. Confirmed against a real
+test account: `/transaction/verify` on an initialised-but-unpaid transaction returns
+`"abandoned"`, and `/refund` against it returns the prose message `"This transaction
+failed"` — no machine-readable code. These are observations, not assumptions: `abandoned-terminal`
 reports whatever status verify actually returned, `kobo-naira` shows the real numbers
 that went out and came back, and `refund-ambiguity` quotes the real rejection message.
 
@@ -249,18 +252,35 @@ npm install
 npm run dev                  # web UI on :3000, localhost targets permitted
 npm start                    # web UI, production posture (refuses private targets)
 npm run check -- --webhook-url=…   # CLI
-npm test                     # 8 tests: truth table + SSRF gate
+npm test                     # 12 tests: truth table + SSRF gate + precondition gate
 npm run typecheck
 ```
 
 With a test key — see [SETUP.md](./SETUP.md) for creating a sandbox business:
 
 ```bash
-export PAYSTACK_SECRET_KEY=sk_test_…
-npm run check -- --webhook-url=https://your-app.com/webhooks/paystack
+npm run check -- --secret-key=sk_test_… --webhook-url=https://your-app.com/webhooks/paystack
+# or: export PAYSTACK_SECRET_KEY=sk_test_…
 ```
 
-Exit code is `1` if any check fails, so it drops into CI as-is.
+Exit code is `1` if any check fails **or if the run was blocked**, so it drops into CI
+as-is. Unknown flags are a hard error rather than a silent no-op — a flag that quietly
+downgrades a run is the same silent-failure shape this tool exists to catch.
+
+### When the run stops with NO VERDICT
+
+If a correctly-signed event is rejected, the payload never reached your handler, so
+nothing downstream can be measured. The run stops there and reports one thing: why.
+
+This matters more than it looks. Without that gate the remaining checks report a false
+result and **most of them report green** — "signature verification" passes because the
+mis-signed event was rejected (so was the valid one), and the replay check reads
+"credited 0 times" as correct deduplication when nothing was ever processed. A clean
+board for an endpoint that was never reached is the worst output this tool could
+produce, and it is exactly the silent-green failure the whole project is about.
+
+The usual cause is that the key you supplied is not the key your endpoint verifies
+with — a different environment, a rotated secret, or a typo.
 
 ### Deploying
 

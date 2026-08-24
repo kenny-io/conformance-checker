@@ -10,10 +10,24 @@ import { run } from "./runner.ts";
 import { LiveKeyRefused } from "./paystack.ts";
 import type { CheckResult, RunReport } from "./types.ts";
 
+const KNOWN_FLAGS = new Set(["webhook-url", "state-url", "secret-key"]);
+
+// Unknown flags are a hard error, never a silent no-op. `--secret-key=…` used not to
+// exist and was ignored, which quietly downgraded a full run to a Phase-1-skipped one
+// and looked exactly like "the key didn't work" — the same silent-failure shape this
+// tool exists to catch.
 const args = new Map<string, string>();
 for (const a of process.argv.slice(2)) {
   const m = /^--([^=]+)=(.*)$/.exec(a);
-  if (m) args.set(m[1]!, m[2]!);
+  if (!m) {
+    console.error(`Unrecognised argument: ${a}\nExpected --flag=value.`);
+    process.exit(2);
+  }
+  if (!KNOWN_FLAGS.has(m[1]!)) {
+    console.error(`Unknown flag --${m[1]}\nKnown flags: ${[...KNOWN_FLAGS].map((f) => "--" + f).join(", ")}`);
+    process.exit(2);
+  }
+  args.set(m[1]!, m[2]!);
 }
 
 const ICON: Record<CheckResult["status"], string> = {
@@ -78,17 +92,25 @@ function print(report: RunReport) {
 
   const s = report.summary;
   console.log("  " + "─".repeat(70));
-  console.log(`  ${s.pass} pass · ${s.fail} fail · ${s.warn} warn · ${s.unknown} inconclusive\n`);
+  if (report.blocked) {
+    // Deliberately NOT a pass/fail tally. Printing "0 fail" here is exactly the
+    // false all-clear this gate exists to prevent.
+    console.log("  [33mNO VERDICT[0m — Phase 2 stopped at a precondition. Nothing was tested.\n");
+  } else {
+    console.log(`  ${s.pass} pass · ${s.fail} fail · ${s.warn} warn · ${s.unknown} inconclusive\n`);
+  }
 }
 
 try {
   const report = await run({
-    secretKey: process.env.PAYSTACK_SECRET_KEY,
+    secretKey: args.get("secret-key") ?? process.env.PAYSTACK_SECRET_KEY,
     webhookUrl: args.get("webhook-url"),
     stateUrl: args.get("state-url"),
   });
   print(report);
-  process.exit(report.summary.fail > 0 ? 1 : 0);
+  // A blocked run carries no verdict. Exiting 0 would let CI read "0 failures" as
+  // a pass for an endpoint that was never actually tested.
+  process.exit(report.blocked || report.summary.fail > 0 ? 1 : 0);
 } catch (err: any) {
   if (err instanceof LiveKeyRefused) {
     console.error(`\n  [31m${err.message}[0m\n`);

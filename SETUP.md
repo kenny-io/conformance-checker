@@ -68,3 +68,17 @@ Per run, against `api.paystack.co` in test mode:
 Nothing is charged, nothing settles, and no transfer is ever initiated. The
 transactions are left unpaid on purpose: an initialised-but-unpaid transaction is
 exactly the state the `abandoned-terminal` check needs to observe.
+
+## Confirmed against a real sandbox
+
+Verified on a live test account, so these are observations rather than expectations:
+
+| Call | Result |
+|---|---|
+| `GET /transaction/verify/:ref` on an initialised-but-unpaid transaction | status `"abandoned"` — **not** a terminal failure |
+| `POST /refund` against that transaction | HTTP 400, message `"This transaction failed"` — prose, not a code |
+| `POST /transferrecipient` in test mode | HTTP 201, works without restriction |
+
+Six of the seven Phase 1 calls succeed on a fresh unverified sandbox. `/refund` is the
+one that fails, and it fails *because* the transaction was never paid — which is the
+point the advisory makes.

@@ -1,6 +1,7 @@
 import { PaystackClient } from "./paystack.ts";
 import { chargeSuccessEvent, deliver, encodings, type Delivery } from "./probe.ts";
 import { latencyCheck, replayCheck, serverSideVerifyCheck, signatureChecks, type ProbeContext } from "./checks.ts";
+import { DEMO_SECRET } from "./targets/shared.ts";
 import type { CheckResult, RunReport } from "./types.ts";
 
 export interface RunOptions {
@@ -77,7 +78,11 @@ export async function run(opts: RunOptions): Promise<RunReport> {
   if (opts.webhookUrl) {
     // Signing key: the developer's real test key when we have it, so the signatures
     // we send are the ones their endpoint actually expects.
-    const signingKey = opts.secretKey ?? "sk_test_demo_shared_secret_for_targets";
+    // The bundled demo targets verify with their own fixed secret, so they must be
+    // signed with that one — otherwise supplying a real key makes every probe 401
+    // and the demo silently reports a clean board for an endpoint it never reached.
+    // A real target is signed with the developer's key, which is what it expects.
+    const signingKey = isDemoTarget(opts.webhookUrl) ? DEMO_SECRET : (opts.secretKey ?? DEMO_SECRET);
     const ctx: ProbeContext = {
       webhookUrl: opts.webhookUrl,
       secretKey: signingKey,
@@ -89,21 +94,30 @@ export async function run(opts: RunOptions): Promise<RunReport> {
 
     if (ctx.stateUrl) await resetState(ctx.stateUrl);
 
-    const sigResults = await signatureChecks(ctx);
-    checks.push(...sigResults);
+    const outcome = await signatureChecks(ctx);
 
-    if (ctx.stateUrl) await resetState(ctx.stateUrl);
-    checks.push(await replayCheck(ctx));
+    if ("blocked" in outcome) {
+      // A precondition failed. Report that one fact and run nothing else — the
+      // remaining checks would report false results, and most of them would be
+      // green. See the PRECONDITION comment in checks.ts.
+      checks.push(outcome.blocked);
+      report.blocked = true;
+    } else {
+      checks.push(...outcome.checks);
 
-    // Re-time a couple of clean deliveries for the latency-derived checks.
-    const event = chargeSuccessEvent(ctx);
-    const enc = encodings(event, signingKey);
-    const timing: Delivery[] = [
-      await deliver(ctx.webhookUrl, "timing sample 1", enc.compact.raw, enc.compact.sig),
-      await deliver(ctx.webhookUrl, "timing sample 2", enc.compact.raw, enc.compact.sig),
-    ];
-    checks.push(latencyCheck(timing));
-    checks.push(serverSideVerifyCheck(timing));
+      if (ctx.stateUrl) await resetState(ctx.stateUrl);
+      checks.push(await replayCheck(ctx));
+
+      // Re-time a couple of clean deliveries for the latency-derived checks.
+      const event = chargeSuccessEvent(ctx);
+      const enc = encodings(event, signingKey);
+      const timing: Delivery[] = [
+        await deliver(ctx.webhookUrl, "timing sample 1", enc.compact.raw, enc.compact.sig),
+        await deliver(ctx.webhookUrl, "timing sample 2", enc.compact.raw, enc.compact.sig),
+      ];
+      checks.push(latencyCheck(timing));
+      checks.push(serverSideVerifyCheck(timing));
+    }
   }
 
   for (const c of checks) report.summary[c.status]++;
@@ -208,5 +222,21 @@ async function resetState(stateUrl: string): Promise<void> {
     await fetch(stateUrl, { method: "DELETE", signal: AbortSignal.timeout(3000), redirect: "manual" });
   } catch {
     /* target may not support reset; checks degrade to inconclusive */
+  }
+}
+
+/**
+ * Is this one of the demo targets we ship? They verify with DEMO_SECRET, so the
+ * checker has to sign for them with the same value regardless of what key the
+ * developer supplied for the live API half.
+ */
+function isDemoTarget(url: string): boolean {
+  try {
+    const u = new URL(url);
+    if (/\/demo\/(broken|fixed)\/webhook$/.test(u.pathname)) return true;
+    const local = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+    return local && (u.port === "4001" || u.port === "4002");
+  } catch {
+    return false;
   }
 }

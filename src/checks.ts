@@ -30,7 +30,12 @@ export interface ProbeContext {
  *   accepted  accepted     no verification at all — critical
  *   accepted  rejected     incoherent — flagged for a human
  */
-export async function signatureChecks(ctx: ProbeContext): Promise<CheckResult[]> {
+/** Either the checks ran, or a precondition failed and nothing below can be trusted. */
+export type SignatureOutcome =
+  | { blocked: CheckResult }
+  | { checks: CheckResult[] };
+
+export async function signatureChecks(ctx: ProbeContext): Promise<SignatureOutcome> {
   // Each probe carries its OWN reference. Sharing one would let a correctly
   // idempotent endpoint answer the third probe as a duplicate, and if it signalled
   // that with a non-2xx we would misread it as a signature rejection — failing an
@@ -54,10 +59,10 @@ export async function signatureChecks(ctx: ProbeContext): Promise<CheckResult[]>
   const evidence = [fmt(control), fmt(bad), fmt(pretty)];
 
   if (control.transportError) {
-    return [
-      {
-        id: "signature-verification",
-        title: "Signature verification",
+    return {
+      blocked: {
+        id: "unreachable",
+        title: "Endpoint unreachable",
         stake: "An unverified webhook endpoint lets anyone credit any account.",
         status: "unknown",
         confidence: "inconclusive",
@@ -65,7 +70,40 @@ export async function signatureChecks(ctx: ProbeContext): Promise<CheckResult[]>
         evidence,
         remediation: "Check the URL is publicly reachable and accepting POST.",
       },
-    ];
+    };
+  }
+
+  // ── PRECONDITION ──────────────────────────────────────────────────────────
+  // Both correctly-signed probes were rejected. The payload never reached the
+  // handler, so every check below would be measuring the door, not the room.
+  //
+  // This has to be a hard stop rather than a set of failures, because the
+  // downstream checks fail GREEN when it happens: "signature verification"
+  // passes on the strength of the mis-signed event being rejected (so was the
+  // valid one), and the replay check reads "credited 0 times" as correct
+  // deduplication when nothing was ever processed. A tool that reports a clean
+  // board for an endpoint it never reached is worse than no tool — it is the
+  // same silent-green failure this whole project exists to catch.
+  if (!accepted(control) && !accepted(pretty)) {
+    return {
+      blocked: {
+        id: "precondition-signing-secret",
+        title: "No verdict possible — a correctly-signed event was rejected",
+        stake: "Every check below would report a false result, most of them green.",
+        status: "unknown",
+        confidence: "inconclusive",
+        summary:
+          `Both correctly-signed probes were rejected (HTTP ${control.status}). The endpoint ` +
+          "never processed anything, so no conformance verdict can be drawn. The usual cause " +
+          "is that the key given here is not the key the endpoint verifies with — a different " +
+          "environment, a rotated secret, or a typo. Nothing below was run.",
+        evidence,
+        remediation:
+          "Check that the secret key supplied here is the same one the endpoint uses to " +
+          "verify `x-paystack-signature`, then re-run. If the endpoint rejects everything by " +
+          "design (an allowlist, or WAF), point the checker at it from a permitted origin.",
+      },
+    };
   }
 
   const results: CheckResult[] = [];
@@ -122,7 +160,7 @@ export async function signatureChecks(ctx: ProbeContext): Promise<CheckResult[]>
         "then re-run — this probe is the one that tells you whether you fixed it correctly.",
       evidence,
     });
-    return results;
+    return { checks: results };
   }
 
   if (accepted(control) && accepted(pretty)) {
@@ -182,7 +220,7 @@ export async function signatureChecks(ctx: ProbeContext): Promise<CheckResult[]>
     });
   }
 
-  return results;
+  return { checks: results };
 }
 
 /**
