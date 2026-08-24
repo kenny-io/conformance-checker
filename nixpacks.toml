@@ -1,0 +1,7 @@
+# tsx runs the TypeScript directly — no build step, so there is no dist/ to drift
+# from source. Fine for a demo tool; a production service would compile.
+[phases.setup]
+nixPkgs = ["nodejs_22"]
+
+[start]
+cmd = "npm start"

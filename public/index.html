@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Paystack Integration Conformance Checker</title>
+<style>
+  :root {
+    --bg: #0b0d12; --panel: #12151d; --panel2: #171b25; --line: #232838;
+    --ink: #e8ecf4; --dim: #8b94a8; --faint: #5c6478;
+    --pass: #2ecc8f; --fail: #ff5b6a; --warn: #f5b942; --unknown: #6b7488;
+    --accent: #4c8dff;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 40px 20px 80px; }
+  header h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  header p { color: var(--dim); margin: 0 0 28px; max-width: 68ch; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 18px; }
+  label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); margin-bottom: 6px; }
+  input {
+    width: 100%; padding: 10px 12px; background: var(--bg); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; font-family: var(--mono); font-size: 13px;
+  }
+  input:focus { outline: none; border-color: var(--accent); }
+  .row { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 700px) { .row { grid-template-columns: 1fr; } }
+  .hint { font-size: 12.5px; color: var(--faint); margin-top: 6px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; align-items: center; }
+  button {
+    background: var(--accent); color: #fff; border: 0; padding: 10px 18px;
+    border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  button.ghost { background: transparent; border: 1px solid var(--line); color: var(--dim); font-weight: 500; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .check { border: 1px solid var(--line); border-left-width: 3px; border-radius: 10px; padding: 16px 18px; margin-bottom: 12px; background: var(--panel2); }
+  .check.pass { border-left-color: var(--pass); }
+  .check.fail { border-left-color: var(--fail); }
+  .check.warn { border-left-color: var(--warn); }
+  .check.unknown { border-left-color: var(--unknown); }
+  .chead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .badge { font-size: 11px; font-weight: 700; letter-spacing: .06em; padding: 3px 8px; border-radius: 5px; }
+  .badge.pass { background: rgba(46,204,143,.14); color: var(--pass); }
+  .badge.fail { background: rgba(255,91,106,.14); color: var(--fail); }
+  .badge.warn { background: rgba(245,185,66,.14); color: var(--warn); }
+  .badge.unknown { background: rgba(107,116,136,.18); color: var(--unknown); }
+  .conf { font-size: 11.5px; color: var(--faint); border: 1px solid var(--line); padding: 2px 7px; border-radius: 20px; }
+  .ctitle { font-weight: 600; font-size: 15px; }
+  .stake { color: var(--dim); font-size: 13px; margin: 8px 0 0; }
+  .summary { margin: 10px 0 0; font-size: 14.5px; }
+  .ev { font-family: var(--mono); font-size: 12px; color: var(--faint); margin-top: 10px; }
+  .ev div { padding: 2px 0; }
+  .rem { margin-top: 10px; font-size: 13.5px; color: var(--pass); }
+  .cav { margin-top: 10px; font-size: 13px; color: var(--warn); }
+  .cav li { margin: 3px 0; }
+  .peekup { margin-top: 10px; font-size: 12.5px; color: var(--faint); border-top: 1px solid var(--line); padding-top: 9px; }
+  .peekup code { color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12.5px; }
+  td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .ok { color: var(--pass); } .no { color: var(--fail); }
+  .tally { display: flex; gap: 16px; font-size: 14px; margin: 4px 0 18px; color: var(--dim); }
+  .err { background: rgba(255,91,106,.1); border: 1px solid rgba(255,91,106,.35); color: #ffb4bb; padding: 12px 14px; border-radius: 8px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .1em; color: var(--faint); margin: 28px 0 12px; }
+  .note { font-size: 13px; color: var(--dim); background: rgba(76,141,255,.07); border: 1px solid rgba(76,141,255,.25); padding: 12px 14px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Paystack Integration Conformance Checker</h1>
+    <p>
+      Drives real Paystack test-mode traffic, then delivers crafted events at your webhook URL
+      to find the money-lifecycle bugs that only show up in production. Every check declares how
+      strong its evidence is — and says so plainly when it cannot tell.
+    </p>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <div>
+        <label for="key">Paystack test secret key</label>
+        <input id="key" type="password" placeholder="sk_test_…" autocomplete="off" />
+        <div class="hint">Optional. Unlocks the live API trace. <strong>Test keys only</strong> — live keys are refused.</div>
+      </div>
+      <div>
+        <label for="url">Your webhook URL</label>
+        <input id="url" type="text" placeholder="https://your-app.com/webhooks/paystack" />
+        <div class="hint">Receives ~7 signed deliveries. Nothing is charged.</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button id="go">Run checks</button>
+      <button class="ghost" id="demo-broken">Try the broken demo target</button>
+      <button class="ghost" id="demo-fixed">Try the fixed one</button>
+    </div>
+  </div>
+
+  <div id="out"></div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c]));
+
+async function run(payload) {
+  $("#out").innerHTML = `<div class="card">Running…</div>`;
+  $("#go").disabled = true;
+  try {
+    const res = await fetch("/api/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) return ($("#out").innerHTML = `<div class="err">${esc(data.error)}</div>`);
+    render(data);
+  } catch (e) {
+    $("#out").innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  } finally {
+    $("#go").disabled = false;
+  }
+}
+
+function render(r) {
+  let h = "";
+  const s = r.summary;
+  h += `<div class="tally">
+      <span class="ok">${s.pass} pass</span>
+      <span class="no">${s.fail} fail</span>
+      <span style="color:var(--warn)">${s.warn} warn</span>
+      <span>${s.unknown} inconclusive</span>
+    </div>`;
+
+  h += `<h2>Phase 1 — live calls to api.paystack.co</h2>`;
+  if (r.lifecycle.ran) {
+    h += `<div class="card"><table>`;
+    for (const c of r.lifecycle.calls) {
+      h += `<tr>
+        <td class="${c.ok ? "ok" : "no"}">${c.ok ? "✓" : "✗"}</td>
+        <td>${esc(c.method)}</td>
+        <td style="width:99%">${esc(c.path)}</td>
+        <td>${c.httpStatus}</td>
+        <td>${c.ms}ms</td>
+      </tr>`;
+    }
+    h += `</table></div>`;
+  } else {
+    h += `<div class="note">${esc(r.lifecycle.skippedReason)}</div>`;
+  }
+
+  h += `<h2>Phase 2 — conformance checks</h2>`;
+  for (const c of r.checks) {
+    h += `<div class="check ${c.status}">
+      <div class="chead">
+        <span class="badge ${c.status}">${c.status.toUpperCase()}</span>
+        <span class="ctitle">${esc(c.title)}</span>
+        <span class="conf">${esc(c.confidence)}</span>
+      </div>
+      <p class="stake">${esc(c.stake)}</p>
+      <p class="summary">${esc(c.summary)}</p>`;
+    if (c.evidence?.length) {
+      h += `<div class="ev">${c.evidence.map((e) => `<div>· ${esc(e)}</div>`).join("")}</div>`;
+    }
+    if (c.caveats?.length) {
+      h += `<ul class="cav">${c.caveats.map((v) => `<li>${esc(v)}</li>`).join("")}</ul>`;
+    }
+    if (c.remediation) h += `<div class="rem">→ ${esc(c.remediation)}</div>`;
+    if (c.peekup) {
+      h += `<div class="peekup">Found in production: <code>${esc(c.peekup.commit)}</code> — ${esc(c.peekup.note)}</div>`;
+    }
+    h += `</div>`;
+  }
+  $("#out").innerHTML = h;
+}
+
+$("#go").onclick = () =>
+  run({ secretKey: $("#key").value.trim() || undefined, webhookUrl: $("#url").value.trim() || undefined });
+
+const origin = location.origin;
+$("#demo-broken").onclick = () => {
+  $("#url").value = `${origin}/demo/broken/webhook`;
+  run({ webhookUrl: `${origin}/demo/broken/webhook`, stateUrl: `${origin}/demo/broken/__state`, secretKey: $("#key").value.trim() || undefined });
+};
+$("#demo-fixed").onclick = () => {
+  $("#url").value = `${origin}/demo/fixed/webhook`;
+  run({ webhookUrl: `${origin}/demo/fixed/webhook`, stateUrl: `${origin}/demo/fixed/__state`, secretKey: $("#key").value.trim() || undefined });
+};
+</script>
+</body>
+</html>

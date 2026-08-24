@@ -1,0 +1,28 @@
+{
+  "name": "paystack-conformance-checker",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Drives real Paystack test-mode traffic at your webhook URL and reports which money-lifecycle failure modes your integration mishandles.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "check": "tsx src/cli.ts",
+    "target:broken": "tsx src/targets/broken.ts",
+    "target:fixed": "tsx src/targets/fixed.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.5.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
