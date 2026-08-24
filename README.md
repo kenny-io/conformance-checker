@@ -22,23 +22,51 @@ Built for the Stage 2 Developer Experience assessment. The companion assessment 
 
 ```bash
 npm install
-npm start          # → http://localhost:3000
+npm run dev        # → http://localhost:3000
 ```
 
 Open it and click **Try the broken demo target**, then **Try the fixed one**. Red board,
 green board. No Paystack account needed for this part.
 
+Each button fills in the webhook URL of a demo target this server hosts in-process and
+runs the full check battery against it — `/demo/broken/webhook` and `/demo/fixed/webhook`,
+each with a `/__state` ledger endpoint so the replay check can prove a real double credit.
+
+> Use `npm run dev` (or `npm run demo`) locally rather than `npm start`. The demo targets
+> live on `localhost`, and `npm start` — what a deployed instance runs — refuses private
+> and loopback addresses. See [Safety](#safety).
+
 The broken target is not a strawman. Its signature check is copied **verbatim** from the
 example on [paystack.com/docs/payments/webhooks](https://paystack.com/docs/payments/webhooks/),
 `==` comparison included. It is what following the documentation produces.
 
-Prefer a terminal?
+### Headless
+
+Same thing over HTTP — useful in CI, or if you would rather read JSON than a page:
+
+```bash
+# broken → 2 pass, 2 fail, 1 warn
+curl -s -X POST localhost:3000/api/run -H 'Content-Type: application/json' \
+  -d '{"webhookUrl":"http://localhost:3000/demo/broken/webhook",
+       "stateUrl":"http://localhost:3000/demo/broken/__state"}' | jq '.summary'
+
+# fixed → 4 pass, 0 fail, 1 warn
+curl -s -X POST localhost:3000/api/run -H 'Content-Type: application/json' \
+  -d '{"webhookUrl":"http://localhost:3000/demo/fixed/webhook",
+       "stateUrl":"http://localhost:3000/demo/fixed/__state"}' | jq '.summary'
+```
+
+Or via the CLI, against a standalone target:
 
 ```bash
 npm run target:broken                                        # :4001
 npm run check -- --webhook-url=http://localhost:4001/webhook \
                  --state-url=http://localhost:4001/__state
 ```
+
+`/api/run` takes `{ secretKey?, webhookUrl?, stateUrl? }` — at least one of `secretKey`
+or `webhookUrl` is required. There is no `demo` shortcut; the demo buttons just post the
+URLs above.
 
 ---
 
@@ -199,8 +227,16 @@ This tool initialises real transactions, so the guards are in code, not in prose
   codebase whose `.env` holds live keys; silently picking those up is exactly the
   accident the guard exists to prevent.
 - **Keys are redacted** from every trace before it reaches a log or a browser.
-- **SSRF guard**: the hosted instance refuses to probe loopback, private, and
-  link-local addresses. Run locally to test `localhost`.
+- **SSRF gate**: private, loopback, link-local (`169.254.169.254` — cloud metadata),
+  CGNAT and IPv6 ULA targets are refused, and redirects are never followed. The gate is
+  **configuration, not inference**: it opens only when `ALLOW_PRIVATE_TARGETS=1` is set,
+  which `npm run dev` does and `railway.json` deliberately does not.
+
+  An earlier revision decided this per-request from `req.ip`. With `trust proxy` enabled
+  that value is read out of `X-Forwarded-For`, so `X-Forwarded-For: 127.0.0.1` made a
+  remote caller look local and skipped the check entirely — a one-header SSRF into the
+  deployment's own network. `trust proxy` is now unset, `req.ip` is out of the security
+  path, and `src/ssrf.test.ts` asserts the spoof does not work.
 - **No money moves.** Transactions are initialised and left unpaid; no transfer is ever
   initiated.
 
@@ -210,9 +246,10 @@ This tool initialises real transactions, so the guards are in code, not in prose
 
 ```bash
 npm install
-npm start                    # web UI on :3000
+npm run dev                  # web UI on :3000, localhost targets permitted
+npm start                    # web UI, production posture (refuses private targets)
 npm run check -- --webhook-url=…   # CLI
-npm test                     # boots both targets, asserts the truth table
+npm test                     # 8 tests: truth table + SSRF gate
 npm run typecheck
 ```
 

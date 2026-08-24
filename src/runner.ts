@@ -204,7 +204,8 @@ function refundAmbiguityAdvisory(message: string | undefined): CheckResult {
 
 async function resetState(stateUrl: string): Promise<void> {
   try {
-    await fetch(stateUrl, { method: "DELETE", signal: AbortSignal.timeout(3000) });
+    // redirect: "manual" for the same reason as readState — see checks.ts.
+    await fetch(stateUrl, { method: "DELETE", signal: AbortSignal.timeout(3000), redirect: "manual" });
   } catch {
     /* target may not support reset; checks degrade to inconclusive */
   }

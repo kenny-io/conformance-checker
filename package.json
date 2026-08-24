@@ -8,13 +8,14 @@
     "node": ">=20"
   },
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "ALLOW_PRIVATE_TARGETS=1 tsx watch src/server.ts",
     "start": "tsx src/server.ts",
     "check": "tsx src/cli.ts",
     "target:broken": "tsx src/targets/broken.ts",
     "target:fixed": "tsx src/targets/fixed.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/*.test.ts"
+    "test": "tsx --test src/*.test.ts",
+    "demo": "ALLOW_PRIVATE_TARGETS=1 tsx src/server.ts"
   },
   "dependencies": {
     "express": "^4.19.2"

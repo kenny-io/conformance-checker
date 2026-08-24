@@ -315,7 +315,9 @@ export function serverSideVerifyCheck(deliveries: Delivery[]): CheckResult {
 
 async function readState(stateUrl: string): Promise<{ credits: number; balance: number } | null> {
   try {
-    const res = await fetch(stateUrl, { signal: AbortSignal.timeout(5000) });
+    // redirect: "manual" — a public URL that 302s to 169.254.169.254 must not be
+    // followed past the gate that already vetted the original URL.
+    const res = await fetch(stateUrl, { signal: AbortSignal.timeout(5000), redirect: "manual" });
     if (!res.ok) return null;
     const body: any = await res.json();
     if (typeof body?.credits !== "number") return null;
