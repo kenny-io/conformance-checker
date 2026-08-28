@@ -147,7 +147,7 @@ export function createApp(opts: AppOptions = {}) {
     const effectiveSecretKey = demoTarget ? (secretKey || demoTestKey) : secretKey;
     if (demoTarget && !effectiveSecretKey && !allowKeylessSamples) {
       return res.status(400).json({
-        error: "Supply a Paystack test key to run the sample against a real test transaction.",
+        error: "Supply a Paystack test key to run the reference against a real test transaction.",
       });
     }
     if ([webhookUrl, stateUrl].some((value) => value !== undefined && typeof value !== "string")) {

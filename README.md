@@ -22,7 +22,7 @@ npm run dev
 ```
 
 Open <http://localhost:3000>. Enter a Paystack test key, then audit the included
-sample handler or a test webhook URL you control.
+reference implementation or a test webhook URL you control.
 
 Use `npm run dev` for local targets. Hosted mode accepts public HTTPS targets but
 continues to reject private, loopback, link-local, and reserved addresses.
@@ -142,40 +142,41 @@ Request fields:
 | `secretKey` | Recommended | Paystack test secret key. Runs the API lifecycle and signs webhook probes. |
 | `webhookUrl` | No | Webhook endpoint to audit. |
 | `stateUrl` | No | Test-state control (`GET` snapshot, `DELETE` reset) used to prove replay safety. |
-| `demoTarget` | No | `"broken"` or `"fixed"` for an isolated built-in sample. |
+| `demoTarget` | No | `"broken"` for the documentation-derived reference or `"fixed"` for the corrected implementation. |
 
 At least one of `secretKey`, `webhookUrl`, or `demoTarget` is required.
 
-## Included samples
+## Included reference implementations
 
-The built-in handlers pair a real Paystack test lifecycle with known webhook
-behaviour. Export a test key before running either sample:
+The built-in handlers pair a real Paystack test lifecycle with two webhook
+implementations. Export a test key before running either one:
 
 ```bash
 export PAYSTACK_SECRET_KEY=sk_test_…
 
-# Intentionally flawed sample
+# Documentation-derived implementation
 curl -s http://localhost:3000/api/run \
   -H 'Content-Type: application/json' \
   -d "{\"demoTarget\":\"broken\",\"secretKey\":\"$PAYSTACK_SECRET_KEY\"}" | jq '.summary'
 
-# Corrected sample
+# Corrected implementation
 curl -s http://localhost:3000/api/run \
   -H 'Content-Type: application/json' \
   -d "{\"demoTarget\":\"fixed\",\"secretKey\":\"$PAYSTACK_SECRET_KEY\"}" | jq '.summary'
 ```
 
 Each run creates and verifies an unpaid Paystack test transaction, then audits an
-isolated sample ledger. The flawed sample demonstrates raw-body and replay failures;
-the corrected sample demonstrates the expected controls.
+isolated ledger. The reference implementation follows the published signature pattern
+and minimal happy-path defaults. The corrected implementation demonstrates the expected
+raw-body and replay controls.
 
-A hosted deployment can provide the sample key without exposing it to the browser:
+A hosted deployment can provide the reference key without exposing it to the browser:
 
 ```bash
 PAYSTACK_DEMO_TEST_KEY=sk_test_…
 ```
 
-This server-side key is used only for built-in samples. Custom webhook audits always
+This server-side key is used only for the built-in references. Custom webhook audits always
 use the key supplied by the developer.
 
 ## Safety
@@ -201,7 +202,7 @@ The prefill endpoint works only in local mode and only for loopback requests.
 Secret keys stay in page memory and are not written to browser storage.
 
 Private and loopback targets remain blocked unless `ALLOW_PRIVATE_TARGETS=1` is set.
-The included samples and public HTTPS targets work without this setting.
+The included references and public HTTPS targets work without this setting.
 
 ## Commands
 
@@ -209,8 +210,8 @@ The included samples and public HTTPS targets work without this setting.
 npm run dev                  # Local web server with private targets enabled
 npm start                    # Hosted security posture
 npm run check -- --webhook-url=…
-npm run target:broken        # Standalone flawed sample on port 4001
-npm run target:fixed         # Standalone corrected sample on port 4002
+npm run target:broken        # Documentation-derived reference on port 4001
+npm run target:fixed         # Corrected implementation on port 4002
 npm test
 npm run typecheck
 ```

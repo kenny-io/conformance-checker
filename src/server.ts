@@ -6,8 +6,8 @@ const allowPrivate = process.env.ALLOW_PRIVATE_TARGETS === "1";
 
 app.listen(port, () => {
   console.log(`Paystack Webhook Conformance Checker → http://localhost:${port}`);
-  console.log(`  flawed sample    → http://localhost:${port}/demo/broken/webhook`);
-  console.log(`  corrected sample → http://localhost:${port}/demo/fixed/webhook`);
+  console.log(`  documented reference → http://localhost:${port}/demo/broken/webhook`);
+  console.log(`  corrected reference  → http://localhost:${port}/demo/fixed/webhook`);
   if (allowPrivate) {
     console.log(`  ALLOW_PRIVATE_TARGETS=1 — private/loopback targets permitted (local use only).`);
   } else {

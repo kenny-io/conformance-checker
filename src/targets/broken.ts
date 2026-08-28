@@ -1,4 +1,4 @@
-/** Standalone flawed sample on port 4001. */
+/** Standalone documentation-derived reference on port 4001. */
 import express from "express";
 import { mountBroken, mountState, newLedger } from "./handlers.ts";
 
@@ -14,7 +14,7 @@ mountState(app, "", ledger, () => {
 
 const port = Number(process.env.PORT ?? 4001);
 app.listen(port, () => {
-  console.log(`Flawed sample → http://localhost:${port}/webhook`);
+  console.log(`Documentation-derived reference → http://localhost:${port}/webhook`);
   console.log(`  state             → http://localhost:${port}/__state`);
   console.log(`  Includes the parsed-JSON signature bug.`);
 });

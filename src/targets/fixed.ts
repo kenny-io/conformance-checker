@@ -1,4 +1,4 @@
-/** Standalone corrected sample on port 4002. */
+/** Standalone corrected reference on port 4002. */
 import express from "express";
 import { mountFixed, mountState, newLedger } from "./handlers.ts";
 
@@ -13,6 +13,6 @@ mountState(app, "", ledger, () => {
 
 const port = Number(process.env.PORT ?? 4002);
 app.listen(port, () => {
-  console.log(`Corrected sample → http://localhost:${port}/webhook`);
+  console.log(`Corrected reference → http://localhost:${port}/webhook`);
   console.log(`  state             → http://localhost:${port}/__state`);
 });

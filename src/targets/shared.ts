@@ -1,4 +1,4 @@
-/** Shared state for the sample handlers. */
+/** Shared state for the reference handlers. */
 export const DEMO_SECRET = "sk_test_demo_shared_secret_for_targets";
 
 export interface Ledger {

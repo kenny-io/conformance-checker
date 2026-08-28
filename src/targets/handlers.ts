@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import express, { type Express, type Request } from "express";
 import { DEMO_SECRET, newLedger, type Ledger } from "./shared.ts";
 
-/** Intentionally flawed sample handler. */
+/** Documentation-derived reference handler. */
 type LedgerSource = Ledger | ((req: Request) => Ledger);
 const resolveLedger = (source: LedgerSource, req: Request) =>
   typeof source === "function" ? source(req) : source;
@@ -33,7 +33,7 @@ export function mountBroken(app: Express, base: string, source: LedgerSource, se
   });
 }
 
-/** Corrected sample handler. */
+/** Corrected reference handler. */
 export function mountFixed(app: Express, base: string, source: LedgerSource, secretKey = DEMO_SECRET) {
   app.post(
     `${base}/webhook`,

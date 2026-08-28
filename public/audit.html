@@ -320,8 +320,8 @@
           <button class="secondary" id="clear-audit" type="button">Clear</button>
         </div>
         <div class="sample-actions">
-          <button class="text-button" id="sample-broken" type="button">Audit vulnerable sample</button>
-          <button class="text-button" id="sample-fixed" type="button">Audit corrected sample</button>
+          <button class="text-button" id="sample-broken" type="button">Audit documented approach</button>
+          <button class="text-button" id="sample-fixed" type="button">Audit corrected implementation</button>
         </div>
         <div class="local-note">Your test key stays in page memory, is sent only to this server, and is never stored. Live keys are refused before a request is built.</div>
       </section>
@@ -461,7 +461,7 @@ function renderReport(report, source) {
     : `<div class="score-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="52" pathLength="100"></circle><circle class="value" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="${audit.score} 100"></circle></svg><div class="score-number"><strong>${audit.score}</strong><span>of 100</span></div></div>`;
   const statusChip = audit.blockers.length ? `<span class="chip fail">${audit.blockers.length} critical ${audit.blockers.length === 1 ? "blocker" : "blockers"}</span>` : `<span class="chip pass">No proven blockers</span>`;
   const sourceChip = source.type === "demo"
-    ? `<span class="chip">Paystack test transaction · built-in sample</span>`
+    ? `<span class="chip">Paystack test transaction · ${source.target === "broken" ? "documented approach" : "corrected implementation"}</span>`
     : `<span class="chip">Paystack test transaction</span>`;
   const sorted = [...audit.controls].sort((a, b) => ({ fail: 0, review: 1, pass: 2, unknown: 3 }[a.status] - ({ fail: 0, review: 1, pass: 2, unknown: 3 }[b.status])));
 
@@ -558,7 +558,7 @@ function runConfiguredAudit() {
   if (webhookUrl === fixedDemoUrl) return runSample("fixed");
   if (webhookUrl === brokenDemoUrl) return runSample("broken");
   if (!webhookUrl || !secretKey) {
-    $("#report").innerHTML = `<div class="error-panel"><strong>Complete the audit setup.</strong>Enter a test secret key and webhook URL, or choose a sample integration.</div>`;
+    $("#report").innerHTML = `<div class="error-panel"><strong>Complete the audit setup.</strong>Enter a test secret key and webhook URL, or choose a reference implementation.</div>`;
     return;
   }
   return runAudit({ secretKey, webhookUrl }, { type: "integration", webhookUrl });

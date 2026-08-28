@@ -1,4 +1,4 @@
-/** End-to-end verdicts for both sample handlers. */
+/** End-to-end verdicts for both reference handlers. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";

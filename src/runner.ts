@@ -32,7 +32,7 @@ export async function run(opts: RunOptions): Promise<RunReport> {
   let reference = `conformance_run_${Date.now()}`;
   let client: PaystackClient | null = null;
 
-  // The sample secret signs local probes only.
+  // The local reference secret signs probes only.
   if (opts.secretKey && opts.secretKey !== DEMO_SECRET) {
     client = opts.paystackClientFactory?.(opts.secretKey) ?? new PaystackClient(opts.secretKey);
     report.lifecycle.ran = true;
@@ -117,7 +117,7 @@ export async function run(opts: RunOptions): Promise<RunReport> {
     report.lifecycle.calls = client.calls;
   } else {
     report.lifecycle.skippedReason = opts.secretKey === DEMO_SECRET
-      ? "Sample mode tests a built-in webhook with controlled signed events, so it does not call Paystack."
+      ? "Reference-only mode uses controlled signed events, so it does not call Paystack."
       : "Paystack API checks were skipped because no test key was supplied. Supply an sk_test_ key " +
         "to include transaction status, amount, and refund observations.";
   }
