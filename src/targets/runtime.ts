@@ -1,14 +1,15 @@
 import express from "express";
 import type { AddressInfo } from "node:net";
 import { mountBroken, mountFixed, mountState, newLedger } from "./handlers.ts";
+import { DEMO_SECRET } from "./shared.ts";
 
-export async function startSampleTarget(kind: "broken" | "fixed") {
+export async function startSampleTarget(kind: "broken" | "fixed", secretKey = DEMO_SECRET) {
   const app = express();
   let ledger = newLedger();
   const currentLedger = () => ledger;
 
-  if (kind === "broken") mountBroken(app, "", currentLedger);
-  else mountFixed(app, "", currentLedger);
+  if (kind === "broken") mountBroken(app, "", currentLedger, secretKey);
+  else mountFixed(app, "", currentLedger, secretKey);
   mountState(app, "", currentLedger, () => { ledger = newLedger(); });
 
   const server = await new Promise<ReturnType<typeof app.listen>>((resolve, reject) => {

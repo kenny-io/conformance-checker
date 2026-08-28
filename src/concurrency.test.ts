@@ -4,7 +4,7 @@ import type { Server } from "node:http";
 import { createApp } from "./app.ts";
 
 test("concurrent hosted demos are isolated and excess work is rejected", async () => {
-  const app = createApp({ allowPrivateTargets: false });
+  const app = createApp({ allowPrivateTargets: false, allowKeylessSamples: true });
   const server: Server = await new Promise((resolve) => {
     const instance = app.listen(0, () => resolve(instance));
   });

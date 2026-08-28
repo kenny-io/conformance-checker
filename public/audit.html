@@ -461,7 +461,7 @@ function renderReport(report, source) {
     : `<div class="score-ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="52" pathLength="100"></circle><circle class="value" cx="60" cy="60" r="52" pathLength="100" stroke-dasharray="${audit.score} 100"></circle></svg><div class="score-number"><strong>${audit.score}</strong><span>of 100</span></div></div>`;
   const statusChip = audit.blockers.length ? `<span class="chip fail">${audit.blockers.length} critical ${audit.blockers.length === 1 ? "blocker" : "blockers"}</span>` : `<span class="chip pass">No proven blockers</span>`;
   const sourceChip = source.type === "demo"
-    ? `<span class="chip">Built-in sample · Paystack API skipped</span>`
+    ? `<span class="chip">Paystack test transaction · built-in sample</span>`
     : `<span class="chip">Paystack test transaction</span>`;
   const sorted = [...audit.controls].sort((a, b) => ({ fail: 0, review: 1, pass: 2, unknown: 3 }[a.status] - ({ fail: 0, review: 1, pass: 2, unknown: 3 }[b.status])));
 
@@ -520,7 +520,7 @@ function renderReport(report, source) {
     const filter = button.dataset.filter;
     document.querySelectorAll(".finding").forEach((finding) => { finding.hidden = filter !== "all" && finding.dataset.status !== filter; });
   }));
-  $("#rerun-audit").onclick = () => source.type === "demo" ? runAudit({ demoTarget: source.target }, source) : runConfiguredAudit();
+  $("#rerun-audit").onclick = () => source.type === "demo" ? runSample(source.target) : runConfiguredAudit();
   $("#download-report").onclick = () => {
     const blob = new Blob([JSON.stringify({ generatedAt: new Date().toISOString(), source, runtimeAudit: audit, rawReport: report }, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -555,13 +555,22 @@ async function runAudit(payload, source) {
 function runConfiguredAudit() {
   const secretKey = $("#audit-key").value.trim() || undefined;
   const webhookUrl = $("#audit-url").value.trim() || undefined;
-  if (webhookUrl === fixedDemoUrl) return runAudit({ demoTarget: "fixed" }, { type: "demo", target: "fixed" });
-  if (webhookUrl === brokenDemoUrl) return runAudit({ demoTarget: "broken" }, { type: "demo", target: "broken" });
+  if (webhookUrl === fixedDemoUrl) return runSample("fixed");
+  if (webhookUrl === brokenDemoUrl) return runSample("broken");
   if (!webhookUrl || !secretKey) {
     $("#report").innerHTML = `<div class="error-panel"><strong>Complete the audit setup.</strong>Enter a test secret key and webhook URL, or choose a sample integration.</div>`;
     return;
   }
   return runAudit({ secretKey, webhookUrl }, { type: "integration", webhookUrl });
+}
+
+function runSample(target) {
+  const secretKey = $("#audit-key").value.trim();
+  if (!secretKey) {
+    $("#report").innerHTML = `<div class="error-panel"><strong>Add a Paystack test key.</strong>The sample uses it to create a real test transaction and sign the webhook probes.</div>`;
+    return;
+  }
+  return runAudit({ demoTarget: target, secretKey }, { type: "demo", target });
 }
 
 async function loadLocalDefaults() {
@@ -579,8 +588,8 @@ async function loadLocalDefaults() {
 
 $("#run-audit").onclick = runConfiguredAudit;
 $("#clear-audit").onclick = () => { $("#audit-key").value = ""; $("#audit-url").value = ""; $("#report").innerHTML = ""; };
-$("#sample-broken").onclick = () => runAudit({ demoTarget: "broken" }, { type: "demo", target: "broken" });
-$("#sample-fixed").onclick = () => runAudit({ demoTarget: "fixed" }, { type: "demo", target: "fixed" });
+$("#sample-broken").onclick = () => runSample("broken");
+$("#sample-fixed").onclick = () => runSample("fixed");
 void loadLocalDefaults();
 </script>
 </body>

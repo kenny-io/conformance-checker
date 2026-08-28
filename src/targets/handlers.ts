@@ -7,11 +7,11 @@ type LedgerSource = Ledger | ((req: Request) => Ledger);
 const resolveLedger = (source: LedgerSource, req: Request) =>
   typeof source === "function" ? source(req) : source;
 
-export function mountBroken(app: Express, base: string, source: LedgerSource) {
+export function mountBroken(app: Express, base: string, source: LedgerSource, secretKey = DEMO_SECRET) {
   app.post(`${base}/webhook`, express.json(), (req, res) => {
     const ledger = resolveLedger(source, req);
     // Hashes parsed JSON instead of the received bytes.
-    const hash = crypto.createHmac("sha512", DEMO_SECRET).update(JSON.stringify(req.body)).digest("hex");
+    const hash = crypto.createHmac("sha512", secretKey).update(JSON.stringify(req.body)).digest("hex");
 
     // Uses a non-constant-time comparison.
     if (hash != req.headers["x-paystack-signature"]) {
@@ -34,7 +34,7 @@ export function mountBroken(app: Express, base: string, source: LedgerSource) {
 }
 
 /** Corrected sample handler. */
-export function mountFixed(app: Express, base: string, source: LedgerSource) {
+export function mountFixed(app: Express, base: string, source: LedgerSource, secretKey = DEMO_SECRET) {
   app.post(
     `${base}/webhook`,
     // Capture the request bytes before parsing.
@@ -43,7 +43,7 @@ export function mountFixed(app: Express, base: string, source: LedgerSource) {
       const ledger = resolveLedger(source, req);
       const signature = String(req.headers["x-paystack-signature"] ?? "");
       const raw: Buffer = req.rawBody ?? Buffer.from(JSON.stringify(req.body));
-      const expected = crypto.createHmac("sha512", DEMO_SECRET).update(raw).digest("hex");
+      const expected = crypto.createHmac("sha512", secretKey).update(raw).digest("hex");
 
       // Guard the length before timingSafeEqual.
       const a = Buffer.from(expected);

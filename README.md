@@ -21,8 +21,8 @@ npm install
 npm run dev
 ```
 
-Open <http://localhost:3000>. You can audit the included sample handler or enter a
-test webhook URL you control.
+Open <http://localhost:3000>. Enter a Paystack test key, then audit the included
+sample handler or a test webhook URL you control.
 
 Use `npm run dev` for local targets. Hosted mode accepts public HTTPS targets but
 continues to reject private, loopback, link-local, and reserved addresses.
@@ -139,7 +139,7 @@ Request fields:
 
 | Field | Required | Description |
 |---|---:|---|
-| `secretKey` | No | Paystack test secret key. Adds API checks and signs custom webhook probes. |
+| `secretKey` | Recommended | Paystack test secret key. Runs the API lifecycle and signs webhook probes. |
 | `webhookUrl` | No | Webhook endpoint to audit. |
 | `stateUrl` | No | Test-state control (`GET` snapshot, `DELETE` reset) used to prove replay safety. |
 | `demoTarget` | No | `"broken"` or `"fixed"` for an isolated built-in sample. |
@@ -148,21 +148,26 @@ At least one of `secretKey`, `webhookUrl`, or `demoTarget` is required.
 
 ## Included samples
 
-The built-in handlers make it easy to inspect the checker without deploying an app:
+The built-in handlers pair a real Paystack test lifecycle with known webhook
+behaviour. Export a test key before running either sample:
 
 ```bash
+export PAYSTACK_SECRET_KEY=sk_test_…
+
 # Intentionally flawed sample
 curl -s http://localhost:3000/api/run \
   -H 'Content-Type: application/json' \
-  -d '{"demoTarget":"broken"}' | jq '.summary'
+  -d "{\"demoTarget\":\"broken\",\"secretKey\":\"$PAYSTACK_SECRET_KEY\"}" | jq '.summary'
 
 # Corrected sample
 curl -s http://localhost:3000/api/run \
   -H 'Content-Type: application/json' \
-  -d '{"demoTarget":"fixed"}' | jq '.summary'
+  -d "{\"demoTarget\":\"fixed\",\"secretKey\":\"$PAYSTACK_SECRET_KEY\"}" | jq '.summary'
 ```
 
-Each run gets an isolated ledger, so concurrent audits do not share replay state.
+Each run creates and verifies an unpaid Paystack test transaction, then audits an
+isolated sample ledger. The flawed sample demonstrates raw-body and replay failures;
+the corrected sample demonstrates the expected controls.
 
 ## Safety
 

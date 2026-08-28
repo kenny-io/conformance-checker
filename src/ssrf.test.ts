@@ -5,8 +5,13 @@ import type { Server } from "node:http";
 import { assertHostedTargetPolicy, createApp, isPrivateTarget } from "./app.ts";
 import { assertSafeTarget, isPrivateAddress } from "./safe-http.ts";
 
-async function boot(allowPrivateTargets: boolean, prefillTestKey?: string) {
-  const app = createApp({ allowPrivateTargets, prefillTestKey });
+async function boot(
+  allowPrivateTargets: boolean,
+  prefillTestKey?: string,
+  allowKeylessSamples = true,
+  paystackClientFactory?: any,
+) {
+  const app = createApp({ allowPrivateTargets, allowKeylessSamples, prefillTestKey, paystackClientFactory });
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
@@ -23,6 +28,37 @@ async function boot(allowPrivateTargets: boolean, prefillTestKey?: string) {
     close: () => new Promise<void>((r) => server.close(() => r())),
   };
 }
+
+const fakePaystackClient = () => ({
+  calls: [],
+  listBanks: async () => ({ ok: true, status: 200, body: {} }),
+  initializeTransaction: async () => ({ ok: true, status: 200, body: { data: {} } }),
+  verifyTransaction: async () => ({ ok: true, status: 200, body: { data: { status: "abandoned", amount: 5000 } } }),
+  createCustomer: async () => ({ ok: true, status: 200, body: {} }),
+  createDedicatedAccount: async () => ({ ok: true, status: 200, body: {} }),
+  createTransferRecipient: async () => ({ ok: true, status: 201, body: {} }),
+  refund: async () => ({ ok: false, status: 400, body: { message: "This transaction failed" } }),
+}) as any;
+
+test("reviewer-facing samples require a test key and run the API lifecycle", async () => {
+  const t = await boot(false, undefined, false, fakePaystackClient);
+  try {
+    const missing = await t.post({ demoTarget: "fixed" });
+    assert.equal(missing.status, 400);
+    assert.match((await missing.json() as any).error, /test key/);
+
+    const supplied = await t.post({
+      demoTarget: "fixed",
+      secretKey: "sk_test_reviewer_fixture_000000000000",
+    });
+    assert.equal(supplied.status, 200);
+    const report = await supplied.json() as any;
+    assert.equal(report.lifecycle.ran, true);
+    assert.equal(report.checks.find((check: any) => check.id === "raw-body-hmac")?.status, "pass");
+  } finally {
+    await t.close();
+  }
+});
 
 test("hosted custom targets require HTTPS and same-origin state controls", () => {
   assert.doesNotThrow(() => assertHostedTargetPolicy(

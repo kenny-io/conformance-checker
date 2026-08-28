@@ -103,11 +103,10 @@ test("the correct secret still produces a full verdict", async () => {
   }
 });
 
-test("the bundled demo targets survive a real key being supplied", async () => {
-  // Demo targets always use their own signing secret.
+test("the bundled demo uses the supplied test key", async () => {
   const app = express();
   const ledger = newLedger();
-  mountFixed(app, "/demo/fixed", ledger);
+  mountFixed(app, "/demo/fixed", ledger, WRONG_KEY);
   mountState(app, "/demo/fixed", ledger, () => {
     Object.assign(ledger, newLedger());
     ledger.seenReferences.length = 0;
@@ -119,7 +118,7 @@ test("the bundled demo targets survive a real key being supplied", async () => {
 
   try {
     const report = await run({
-      secretKey: WRONG_KEY, // stands in for "any key the user pasted"
+      secretKey: WRONG_KEY,
       webhookUrl: `http://localhost:${port}/demo/fixed/webhook`,
       stateUrl: `http://localhost:${port}/demo/fixed/__state`,
       allowPrivateTargets: true,
@@ -127,7 +126,8 @@ test("the bundled demo targets survive a real key being supplied", async () => {
       paystackClientFactory: fakeClientFactory,
     });
 
-    assert.ok(!report.blocked, "a demo target must never block on the user's key");
+    assert.ok(!report.blocked, "the sample must accept probes signed with the supplied key");
+    assert.equal(report.lifecycle.ran, true, "the supplied key must run the Paystack lifecycle");
     assert.equal(
       report.checks.find((c) => c.id === "raw-body-hmac")?.status,
       "pass",

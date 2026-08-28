@@ -2,7 +2,7 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import path from "node:path";
-import { run } from "./runner.ts";
+import { run, type RunOptions } from "./runner.ts";
 import { LiveKeyRefused } from "./paystack.ts";
 import { mountBroken, mountFixed, mountState, newLedger } from "./targets/handlers.ts";
 import { startSampleTarget } from "./targets/runtime.ts";
@@ -26,7 +26,9 @@ export function isPrivateTarget(raw: string): boolean {
 
 export interface AppOptions {
   allowPrivateTargets?: boolean;
+  allowKeylessSamples?: boolean;
   prefillTestKey?: string;
+  paystackClientFactory?: RunOptions["paystackClientFactory"];
   serveStatic?: boolean;
 }
 
@@ -54,6 +56,7 @@ export function assertHostedTargetPolicy(webhookUrl?: string, stateUrl?: string)
 
 export function createApp(opts: AppOptions = {}) {
   const allowPrivateTargets = opts.allowPrivateTargets ?? process.env.ALLOW_PRIVATE_TARGETS === "1";
+  const allowKeylessSamples = opts.allowKeylessSamples ?? false;
   const prefillTestKey = opts.prefillTestKey ?? process.env.PAYSTACK_PREFILL_TEST_KEY;
   const serveStatic = opts.serveStatic ?? true;
   const app = express();
@@ -139,6 +142,11 @@ export function createApp(opts: AppOptions = {}) {
     if (demoTarget !== undefined && demoTarget !== "broken" && demoTarget !== "fixed") {
       return res.status(400).json({ error: "demoTarget must be \"broken\" or \"fixed\"." });
     }
+    if (demoTarget && !secretKey && !allowKeylessSamples) {
+      return res.status(400).json({
+        error: "Supply a Paystack test key to run the sample against a real test transaction.",
+      });
+    }
     if ([webhookUrl, stateUrl].some((value) => value !== undefined && typeof value !== "string")) {
       return res.status(400).json({ error: "webhookUrl and stateUrl must be strings." });
     }
@@ -181,7 +189,7 @@ export function createApp(opts: AppOptions = {}) {
     activeRuns++;
     try {
       if (demoTarget) {
-        sampleTarget = await startSampleTarget(demoTarget);
+        sampleTarget = await startSampleTarget(demoTarget, secretKey);
         targetWebhookUrl = sampleTarget.webhookUrl;
         targetStateUrl = sampleTarget.stateUrl;
       }
@@ -193,11 +201,12 @@ export function createApp(opts: AppOptions = {}) {
         );
       }
       const report = await run({
-        secretKey: demoTarget ? undefined : secretKey,
+        secretKey,
         webhookUrl: targetWebhookUrl,
         stateUrl: targetStateUrl,
         allowPrivateTargets: demoTarget ? true : allowPrivateTargets,
         demoTarget: Boolean(demoTarget),
+        paystackClientFactory: opts.paystackClientFactory,
       });
       console.log(
         `[audit ${auditId.slice(0, 8)}] complete · ${report.summary.pass} pass, ` +

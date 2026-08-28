@@ -123,8 +123,7 @@ export async function run(opts: RunOptions): Promise<RunReport> {
   }
 
   if (opts.webhookUrl) {
-    // Sample targets use their shared secret.
-    const signingKey = opts.demoTarget ? DEMO_SECRET : (opts.secretKey ?? DEMO_SECRET);
+    const signingKey = opts.secretKey ?? DEMO_SECRET;
     const ctx: ProbeContext = {
       webhookUrl: opts.webhookUrl,
       secretKey: signingKey,
