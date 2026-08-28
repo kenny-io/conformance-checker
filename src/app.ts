@@ -199,7 +199,6 @@ export function createApp(opts: AppOptions = {}) {
         allowPrivateTargets: demoTarget ? true : allowPrivateTargets,
         demoTarget: Boolean(demoTarget),
       });
-      report.runId = auditId;
       console.log(
         `[audit ${auditId.slice(0, 8)}] complete · ${report.summary.pass} pass, ` +
         `${report.summary.fail} fail, ${report.summary.warn} warn, ${report.summary.unknown} unknown`,

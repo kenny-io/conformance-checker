@@ -117,11 +117,9 @@ export async function run(opts: RunOptions): Promise<RunReport> {
     report.lifecycle.calls = client.calls;
   } else {
     report.lifecycle.skippedReason = opts.secretKey === DEMO_SECRET
-      ? "The bundled target secret signs local probe deliveries only, so no calls were made " +
-        "to api.paystack.co. Endpoint checks still run in full using a synthetic reference."
-      : "No test secret key supplied, so no calls were made to api.paystack.co. The webhook " +
-        "probes below still run in full, using a synthetic reference. Supply an sk_test_ key " +
-        "to add the live lifecycle trace and the three advisory checks that read real responses.";
+      ? "Sample mode tests a built-in webhook with controlled signed events, so it does not call Paystack."
+      : "Paystack API checks were skipped because no test key was supplied. Supply an sk_test_ key " +
+        "to include transaction status, amount, and refund observations.";
   }
 
   if (opts.webhookUrl) {

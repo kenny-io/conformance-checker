@@ -31,7 +31,6 @@ export interface ApiCall {
 }
 
 export interface RunReport {
-  runId?: string;
   startedAt: string;
   webhookUrl: string | null;
   lifecycle: {

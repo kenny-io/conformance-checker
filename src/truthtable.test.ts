@@ -66,7 +66,7 @@ test("fixed target: passes every provable check", async () => {
   }
 });
 
-test("the local target secret is never sent to Paystack", async () => {
+test("the sample target secret is never sent to Paystack", async () => {
   const t = await boot("fixed");
   try {
     const report = await run({
@@ -80,7 +80,7 @@ test("the local target secret is never sent to Paystack", async () => {
     });
 
     assert.equal(report.lifecycle.ran, false);
-    assert.match(report.lifecycle.skippedReason ?? "", /local probe deliveries/);
+    assert.match(report.lifecycle.skippedReason ?? "", /does not call Paystack/);
     assert.equal(report.summary.fail, 0);
   } finally {
     await t.close();

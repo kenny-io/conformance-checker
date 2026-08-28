@@ -943,7 +943,6 @@ const state = {
   runningIndex: 0,
   runningTimer: null,
   openFinding: null,
-  clientRunId: null,
 };
 
 const CORE_IDS = ["signature-verification", "raw-body-hmac", "replay-idempotency", "ack-latency"];
@@ -1054,7 +1053,7 @@ function renderSetup() {
               <label class="target-option">
                 <input type="radio" name="targetMode" value="reference" ${state.mode === "reference" ? "checked" : ""} />
                 <span class="target-mark" aria-hidden="true"></span>
-                <span><span class="target-name">Test the sample handler</span><span class="target-description">See how the checker finds signature, replay, amount, and verification issues.</span></span>
+                <span><span class="target-name">Test the sample handler</span><span class="target-description">See the checker catch raw-body and replay defects in a known-bad webhook. No Paystack key is needed.</span></span>
               </label>
               <label class="target-option">
                 <input type="radio" name="targetMode" value="custom" ${state.mode === "custom" ? "checked" : ""} />
@@ -1064,13 +1063,13 @@ function renderSetup() {
             </fieldset>
 
             <div class="field-stack">
-              <div class="field" id="key-field">
+              <div class="field" id="key-field" ${state.mode === "reference" ? "hidden" : ""}>
                 <div class="field-heading"><label for="secret-key">Paystack test secret key</label></div>
                 <input id="secret-key" name="secretKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk_test_…" value="${esc(state.values.secretKey)}" />
-                <div class="field-note" id="key-note">Test keys only. Your key is never shown in the report.</div>
+                <div class="field-note" id="key-note">Creates the test transaction and signs the probes. It stays in memory and is omitted from the report.</div>
               </div>
 
-              <div class="reference-note" id="reference-note" ${state.mode === "reference" ? "" : "hidden"}>Runs locally with an isolated ledger. No production data is used.</div>
+              <div class="reference-note" id="reference-note" ${state.mode === "reference" ? "" : "hidden"}>Sample mode uses controlled signed events and a temporary balance. It does not use your key or call Paystack.</div>
 
               <div class="target-fields" id="custom-target-fields" ${state.mode === "custom" ? "" : "hidden"}>
                 <div class="field">
@@ -1097,14 +1096,14 @@ function renderSetup() {
         <aside class="setup-aside">
           <div class="label">What happens</div>
           <div class="phase-list">
-            <div class="phase"><span class="phase-number">01</span><div><div class="phase-title">Create a test transaction</div><div class="phase-copy">With a Paystack test key, the checker creates and verifies a transaction to establish its amount and status.</div></div></div>
+            <div class="phase"><span class="phase-number">01</span><div><div class="phase-title" id="phase-one-title">${state.mode === "reference" ? "Start the sample webhook" : "Create a test transaction"}</div><div class="phase-copy" id="phase-one-copy">${state.mode === "reference" ? "The checker starts an intentionally flawed webhook with a temporary balance." : "The checker creates and verifies a Paystack test transaction to establish its amount and status."}</div></div></div>
             <div class="phase"><span class="phase-number">02</span><div><div class="phase-title">Send signed test events</div><div class="phase-copy">The checker sends valid, invalid, reformatted, and repeated events to the selected endpoint.</div></div></div>
             <div class="phase"><span class="phase-number">03</span><div><div class="phase-title">Show evidence and next steps</div><div class="phase-copy">See what passed, what failed, what remains unverified, and what to fix first.</div></div></div>
           </div>
 
           <div class="trust-note">
             <span class="phase-number">—</span>
-            <p id="target-trust-copy">${state.mode === "reference" ? "The sample handler is intentionally flawed and uses only local test data." : "Only test events are sent. Live keys are rejected, and secret keys are removed from reports."}</p>
+            <p id="target-trust-copy">${state.mode === "reference" ? "Use sample mode to understand the report. Test your own webhook for integration-specific results." : "Your key is used only for test-mode API calls and signing probes. Live keys are refused."}</p>
           </div>
         </aside>
       </div>
@@ -1122,18 +1121,24 @@ function renderSetup() {
     state.values.webhookUrl = webhook.value;
     state.values.stateUrl = stateUrl.value;
 
+    const customMode = state.mode === "custom";
     const live = /^sk_live_/.test(key.value.trim());
-    $("#key-field").classList.toggle("has-error", live);
+    $("#key-field").hidden = !customMode;
+    $("#key-field").classList.toggle("has-error", customMode && live);
     $("#key-note").textContent = live
       ? "This checker accepts test keys only. Replace the live key with an sk_test_ key."
-      : "Test keys only. Your key is never shown in the report.";
-    $("#custom-target-fields").hidden = state.mode !== "custom";
-    $("#reference-note").hidden = state.mode !== "reference";
+      : "Creates the test transaction and signs the probes. It stays in memory and is omitted from the report.";
+    $("#custom-target-fields").hidden = !customMode;
+    $("#reference-note").hidden = customMode;
+    $("#phase-one-title").textContent = customMode ? "Create a test transaction" : "Start the sample webhook";
+    $("#phase-one-copy").textContent = customMode
+      ? "The checker creates and verifies a Paystack test transaction to establish its amount and status."
+      : "The checker starts an intentionally flawed webhook with a temporary balance.";
     $("#target-trust-copy").textContent = state.mode === "reference"
-      ? "The sample handler is intentionally flawed and uses only local test data."
-      : "Only test events are sent. Live keys are rejected, and secret keys are removed from reports.";
+      ? "Use sample mode to understand the report. Test your own webhook for integration-specific results."
+      : "Your key is used only for test-mode API calls and signing probes. Live keys are refused.";
     $("#run-audit").textContent = state.mode === "reference" ? "Audit sample handler" : "Audit my webhook";
-    $("#run-audit").disabled = live || (state.mode === "custom" && (!key.value.trim() || !webhook.value.trim()));
+    $("#run-audit").disabled = customMode && (live || !key.value.trim() || !webhook.value.trim());
 
     const endpointNote = $("#endpoint-note");
     const pointsToBrokenFixture = /\/demo\/broken\/webhook/i.test(webhook.value);
@@ -1180,7 +1185,6 @@ function startRunningClock(token) {
 
 async function runAudit() {
   const token = ++state.runToken;
-  state.clientRunId = globalThis.crypto?.randomUUID?.() || `client-${Date.now()}`;
   state.report = null;
   state.error = null;
   setScreen("running");
@@ -1196,7 +1200,7 @@ async function runAudit() {
 
   try {
     const requestStartedAt = performance.now();
-    const response = await fetch(`/api/run?clientRun=${encodeURIComponent(state.clientRunId)}`, {
+    const response = await fetch("/api/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -1267,7 +1271,7 @@ function renderRunning() {
     <section class="running-view">
       <div class="label">${apiPhase ? "Connecting to Paystack" : state.mode === "reference" ? "Testing the sample handler" : "Testing your webhook"}</div>
       <h2>${apiPhase ? "Creating a test transaction" : "Sending signed test events"}</h2>
-      <div class="running-trace"><span>Run ${esc(String(state.clientRunId || "").slice(0, 8))}</span><span>POST /api/run</span><span>Server-side probes</span></div>
+      <div class="running-trace"><span>${state.mode === "reference" ? "Built-in sample" : "Your webhook"}</span><span>One audit request</span><span>Server-side probes</span></div>
       <div class="running-list">
         ${steps.map((step, index) => {
           const done = index < state.runningIndex || state.runningIndex >= steps.length;
@@ -1279,7 +1283,9 @@ function renderRunning() {
           </div>`;
         }).join("")}
       </div>
-      <div class="running-note">Your browser starts the audit. The checker sends each webhook probe from the server, so the probes do not appear as separate browser requests. ${localTargetSecret ? "This local run uses an isolated ledger and does not call api.paystack.co." : "Paystack provides the verified transaction details."}</div>
+      <div class="running-note">${localTargetSecret
+        ? "The checker is testing a built-in webhook with controlled events. It skips Paystack API checks because no real integration is being assessed."
+        : "The checker creates a Paystack test transaction first, then sends each webhook probe from the server. Every result will include the evidence collected."}</div>
     </section>`;
 }
 
@@ -1464,7 +1470,7 @@ function renderReport() {
 
   $("#view").innerHTML = `
     <section class="report-view">
-      <div class="report-meta"><span class="label">Audit complete</span><span class="target-url">Run ${esc(String(report.runId || state.clientRunId || "unknown").slice(0, 8))} · ${esc(new Date(report.startedAt).toLocaleTimeString())}</span><span class="target-url">${state.mode === "reference" ? "Sample handler · intentionally flawed" : esc(report.webhookUrl || state.values.webhookUrl)}</span></div>
+      <div class="report-meta"><span class="label">Audit complete</span><span class="target-url">Completed ${esc(new Date(report.startedAt).toLocaleTimeString())}</span><span class="target-url">${state.mode === "reference" ? "Sample handler · intentionally flawed" : esc(report.webhookUrl || state.values.webhookUrl)}</span></div>
       <h2>${esc(headlineFor(critical, unverified, corePassed, core.length))}</h2>
 
       <div class="summary-metrics">
@@ -1475,10 +1481,10 @@ function renderReport() {
       </div>
 
       <div class="ground-truth">
-        <div class="label">${hasGroundTruth ? "Ground truth" : "Probe context"}</div>
+        <div class="label">${hasGroundTruth ? "Paystack test transaction" : "Test scope"}</div>
         <p>${hasGroundTruth
-          ? `This audit used a verified Paystack test transaction: reference <code>${esc(ground.reference)}</code>, status <code>${esc(ground.status)}</code>, amount <code>${esc(ground.amount)}</code> kobo. Response timings below were recorded during run <code>${esc(String(report.runId || "").slice(0, 8))}</code>.`
-          : `This local audit did not call Paystack. Its findings come from fresh signed test events and an isolated ledger. Response timings below were recorded during run <code>${esc(String(report.runId || "").slice(0, 8))}</code>.`}</p>
+          ? `Paystack verified test transaction <code>${esc(ground.reference)}</code> with status <code>${esc(ground.status)}</code> and amount <code>${esc(ground.amount)}</code> kobo. The checks below use this transaction context to assess your webhook.`
+          : `Sample mode tested a known-bad webhook with controlled signed events. It did not create a Paystack transaction, so API status, amount, and refund observations are not included. Choose “Test my webhook” for integration-specific results.`}</p>
       </div>
 
       <div class="section-head"><h3>Checks</h3><span>Most severe first</span></div>
