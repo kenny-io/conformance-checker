@@ -1,4 +1,4 @@
-/** Standalone broken target — `npm run target:broken`. Port 4001. */
+/** Standalone flawed sample on port 4001. */
 import express from "express";
 import { mountBroken, mountState, newLedger } from "./handlers.ts";
 
@@ -14,7 +14,7 @@ mountState(app, "", ledger, () => {
 
 const port = Number(process.env.PORT ?? 4001);
 app.listen(port, () => {
-  console.log(`BROKEN demo target  → http://localhost:${port}/webhook`);
+  console.log(`Flawed sample → http://localhost:${port}/webhook`);
   console.log(`  state             → http://localhost:${port}/__state`);
-  console.log(`  Signature check copied verbatim from paystack.com/docs.`);
+  console.log(`  Includes the parsed-JSON signature bug.`);
 });

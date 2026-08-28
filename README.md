@@ -1,317 +1,205 @@
 # Paystack Integration Conformance Checker
 
-**A linter for the money lifecycle.** Point it at your webhook URL and it drives real
-Paystack test-mode traffic to find the class of bug that only surfaces in production —
-the ones where the payment succeeds, your endpoint returns `200`, and the customer's
-order still never moves.
+Audit a Paystack webhook before it handles production traffic. The checker sends signed
+test events, exercises Paystack's test API when a test key is supplied, and reports what
+the available evidence proves.
 
-Built for the Stage 2 Developer Experience assessment. The companion assessment is in
-[`../assessment-report.md`](../assessment-report.md).
+This is an independent developer tool, not an official Paystack product.
 
-```
-  PASS  Signature verification                    (proven)
-  FAIL  HMAC computed over the raw body           (proven)
-  FAIL  Idempotency on replayed events            (proven)
-  PASS  Acknowledges promptly                     (proven)
-  WARN  Confirms the charge with Paystack         (inferred)
+```text
+PASS  Signature verification              (proven)
+FAIL  HMAC computed over the raw body     (proven)
+FAIL  Idempotency on replayed events      (proven)
+PASS  Acknowledges promptly               (proven)
+WARN  Confirms the charge with Paystack   (inferred)
 ```
 
----
-
-## The 30-second demo
+## Quick start
 
 ```bash
 npm install
-npm run dev        # → http://localhost:3000
+npm run dev
 ```
 
-Open it and click **Try the broken demo target**, then **Try the fixed one**. Red board,
-green board. No Paystack account needed for this part.
+Open <http://localhost:3000>. You can audit the included sample handler or enter a
+test webhook URL you control.
 
-Each button fills in the webhook URL of a demo target this server hosts in-process and
-runs the full check battery against it — `/demo/broken/webhook` and `/demo/fixed/webhook`,
-each with a `/__state` ledger endpoint so the replay check can prove a real double credit.
+Use `npm run dev` for local targets. Hosted mode accepts public HTTPS targets but
+continues to reject private, loopback, link-local, and reserved addresses.
 
-> Use `npm run dev` (or `npm run demo`) locally rather than `npm start`. The demo targets
-> live on `localhost`, and `npm start` — what a deployed instance runs — refuses private
-> and loopback addresses. See [Safety](#safety).
+## What it checks
 
-The broken target is not a strawman. Its signature check is copied **verbatim** from the
-example on [paystack.com/docs/payments/webhooks](https://paystack.com/docs/payments/webhooks/),
-`==` comparison included. It is what following the documentation produces.
+| Check | What the checker looks for |
+|---|---|
+| Signature verification | A deliberately invalid signature must be rejected. |
+| Raw-body HMAC | Compact and formatted payloads must verify against their exact bytes. |
+| Replay safety | The same event must not produce a second financial effect. |
+| Acknowledgement time | The endpoint should respond before Paystack's timeout. |
+| Server-side verification | Response timing provides a limited signal that the transaction was confirmed with Paystack. |
 
-### Headless
+The checker also reports three Paystack API observations when a test key is supplied:
 
-Same thing over HTTP — useful in CI, or if you would rather read JSON than a page:
+- the status returned for an initialised but unpaid transaction;
+- the kobo values sent to and returned by the API;
+- the message returned when a refund is rejected.
+
+## Evidence levels
+
+Every result states how much the checker actually knows:
+
+| Level | Meaning |
+|---|---|
+| **Proven** | The observed behaviour is conclusive. |
+| **Inferred** | The evidence suggests a result but does not prove it. |
+| **Inconclusive** | The checker needs more evidence to decide. |
+| **Advisory** | A Paystack API behaviour your integration should account for. |
+
+Replay safety requires access to observable state. Without a state URL, an idempotent
+handler and a handler that applies the same credit twice can return identical HTTP
+responses. In that case the checker reports the result as inconclusive.
+
+## Audit your webhook
+
+Use a Paystack test secret key. Live keys are rejected before a request is created.
 
 ```bash
-# broken → 2 pass, 2 fail, 1 warn
-curl -s -X POST localhost:3000/api/run -H 'Content-Type: application/json' \
-  -d '{"webhookUrl":"http://localhost:3000/demo/broken/webhook",
-       "stateUrl":"http://localhost:3000/demo/broken/__state"}' | jq '.summary'
+export PAYSTACK_SECRET_KEY=sk_test_…
 
-# fixed → 4 pass, 0 fail, 1 warn
-curl -s -X POST localhost:3000/api/run -H 'Content-Type: application/json' \
-  -d '{"webhookUrl":"http://localhost:3000/demo/fixed/webhook",
-       "stateUrl":"http://localhost:3000/demo/fixed/__state"}' | jq '.summary'
+npm run check -- \
+  --webhook-url=https://your-app.example/webhooks/paystack
 ```
 
-Or via the CLI, against a standalone target:
+To prove replay safety, add a test-state control endpoint:
 
 ```bash
-npm run target:broken                                        # :4001
-npm run check -- --webhook-url=http://localhost:4001/webhook \
-                 --state-url=http://localhost:4001/__state
+npm run check -- \
+  --webhook-url=https://your-app.example/webhooks/paystack \
+  --state-url=https://your-app.example/test/paystack-state
 ```
 
-`/api/run` takes `{ secretKey?, webhookUrl?, stateUrl? }` — at least one of `secretKey`
-or `webhookUrl` is required. There is no `demo` shortcut; the demo buttons just post the
-URLs above.
+The endpoint is a test-only control with two operations:
 
----
+- `GET` returns a state snapshot;
+- `DELETE` resets the fixture and returns a successful `2xx` response.
 
-## Why this gap, and not the other four
+Example snapshot:
 
-The assessment ranked five gaps in Paystack's developer experience. Four of them are
-things **Paystack should fix internally** and need no build from me:
+```json
+{
+  "credits": 1,
+  "balance": 50
+}
+```
 
-1. `npm dist-tag add @paystack/paystack-sdk@1.2.0 latest` — one command, fixes a
-   four-year-stale default install
-2. Correct the webhook signature example — one code block
-3. Document idempotency and the async status model — one page
-4. **Publish a webhook contract** — the OpenAPI spec has 125 paths and **zero** webhook
-   events. No `webhooks:`, no `callbacks:`, no `charge.success`, not even
-   `x-paystack-signature`
-5. Adopt or archive the CLI
+The checker reads the state, resets it, reads a baseline, delivers the event twice,
+and reads the final state. It proves replay safety only when both deliveries return
+`2xx` and the measured `credits` delta is exactly one. A failed reset or missing
+baseline produces an inconclusive result. Expose this control only in a test environment.
 
-**#4 is the foundational gap** — it is why nobody can generate types for events, mock a
-webhook, or test a handler before production does it for them. So the build targets #4.
+## Paystack API traffic
 
-But a published schema on its own is inert. What makes a contract *useful* is something
-that holds an integration against it and says where it deviates. That is this tool.
+With a test key, one run makes these requests:
 
-The test battery is not hypothetical. **Every check is a bug my own production
-integration shipped**, with the commit cited in the output. If a platform's most careful
-users take six months to find these, the platform should be handing them over in five
-minutes.
-
----
-
-## What it actually does
-
-### Phase 1 — real calls to `api.paystack.co`
-
-With a test key, it exercises seven endpoints and prints the trace:
-
-| Call | Why it is in the run |
+| Request | Purpose |
 |---|---|
-| `GET /bank` | confirms the key works |
-| `POST /transaction/initialize` | the real transaction whose reference the probes use |
-| `GET /transaction/verify/:ref` | reads back the **actual** status of an unpaid transaction |
-| `POST /customer` + `POST /dedicated_account` | bank-transfer collection path |
-| `POST /transferrecipient` | payouts path |
-| `POST /refund` | attempted against an unpaid transaction; the rejection text *is* the finding |
+| `GET /bank` | Validate the key and API connection. |
+| `POST /transaction/initialize` | Create an unpaid ₦50 test transaction. |
+| `GET /transaction/verify/:reference` | Read the transaction status and amount. |
+| `POST /customer` | Create a test customer. |
+| `POST /dedicated_account` | Exercise the dedicated account path. |
+| `POST /transferrecipient` | Exercise the recipient creation path. |
+| `POST /refund` | Observe the rejection returned for the unpaid transaction. |
 
-Three checks read real responses rather than assuming anything. Confirmed against a real
-test account: `/transaction/verify` on an initialised-but-unpaid transaction returns
-`"abandoned"`, and `/refund` against it returns the prose message `"This transaction
-failed"` — no machine-readable code. These are observations, not assumptions: `abandoned-terminal`
-reports whatever status verify actually returned, `kobo-naira` shows the real numbers
-that went out and came back, and `refund-ambiguity` quotes the real rejection message.
+No payment is completed and no transfer is initiated.
 
-### Phase 2 — crafted deliveries at your endpoint
+## HTTP API
 
-Seven signed POSTs, each carrying its own reference so the probes stay independent.
+Run an audit with `POST /api/run`:
 
----
+```bash
+curl -s http://localhost:3000/api/run \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "secretKey": "sk_test_…",
+    "webhookUrl": "https://your-app.example/webhooks/paystack",
+    "stateUrl": "https://your-app.example/test/paystack-state"
+  }'
+```
 
-## The headline check: which bytes did you hash?
+Request fields:
 
-Three deliveries produce a truth table that separates the three implementations
-developers actually ship:
+| Field | Required | Description |
+|---|---:|---|
+| `secretKey` | No | Paystack test secret key. Adds API checks and signs custom webhook probes. |
+| `webhookUrl` | No | Webhook endpoint to audit. |
+| `stateUrl` | No | Test-state control (`GET` snapshot, `DELETE` reset) used to prove replay safety. |
+| `demoTarget` | No | `"broken"` or `"fixed"` for an isolated built-in sample. |
 
-| invalid signature | valid sig, pretty-printed body | verdict |
-|---|---|---|
-| rejected | **accepted** | ✅ raw-body verification — correct |
-| rejected | **rejected** | ⚠️ `JSON.stringify(req.body)` — the documented example |
-| accepted | accepted | ❌ no verification at all |
-| accepted | rejected | ❓ incoherent, flagged for a human |
+At least one of `secretKey`, `webhookUrl`, or `demoTarget` is required.
 
-The middle row is the one that matters. A correctly-signed event gets rejected *purely
-because its bytes were formatted differently* — which means the implementation hashes a
-re-serialisation of the parsed body, and only works while every payload survives a JSON
-round-trip byte-for-byte.
+## Included samples
 
-### What the whitespace probe proves — and what it doesn't
+The built-in handlers make it easy to inspect the checker without deploying an app:
 
-Whitespace is a **deliberately amplified** version of the real defect. Paystack sends
-compact JSON, so `JSON.stringify(req.body)` appears to work — right up until a payload
-drifts from its re-serialisation for subtler reasons: numeric normalisation (`1.0` → `1`),
-`\uXXXX` escapes re-emitted as literal characters, or key reordering when a key is
-integer-like.
+```bash
+# Intentionally flawed sample
+curl -s http://localhost:3000/api/run \
+  -H 'Content-Type: application/json' \
+  -d '{"demoTarget":"broken"}' | jq '.summary'
 
-So the probe proves **the implementation depends on byte-identical re-serialisation**. It
-does not claim that dependency is currently being violated in your production traffic.
-That distinction is real and the tool states it rather than overselling.
+# Corrected sample
+curl -s http://localhost:3000/api/run \
+  -H 'Content-Type: application/json' \
+  -d '{"demoTarget":"fixed"}' | jq '.summary'
+```
 
-It is also why this bug is so expensive: it passes every test you write, then breaks on
-one customer's payload, silently, and Paystack gives up retrying after 72 hours.
-
----
-
-## Honest verdicts
-
-This tool probes an endpoint it does not control. It sees status codes, latency, and how
-responses differ across crafted payloads. **It cannot see your database, so it cannot see
-a double credit.**
-
-Most webhook testers paper over that and report everything pass/fail. For a money bug, a
-confident wrong answer is worse than silence. So every check declares its evidence:
-
-| | meaning |
-|---|---|
-| **proven** | direct observation is conclusive; alternatives excluded |
-| **inferred** | strong signal, with the alternative explanations printed alongside |
-| **inconclusive** | not decidable from outside — here is how to find out instead |
-| **advisory** | not a test of your code: real API data showing a trap |
-
-Two consequences worth seeing:
-
-- **The replay check refuses to guess.** Against a black-box URL it returns
-  *inconclusive*, because an idempotent handler and a double-crediting one are
-  indistinguishable from outside. Expose a read-only state endpoint and pass
-  `--state-url`, and it upgrades to *proven* — that is how the demo shows a real double
-  credit. There is a test asserting it stays silent without one.
-- **Even the fixed demo target does not get a clean board.** It still warns on
-  *"Confirms the charge with Paystack"*, because it genuinely does not call
-  `/transaction/verify` — it has no API key. The tool declining to rubber-stamp its own
-  demo is the behaviour I want.
-
----
-
-## The checks, and where each one came from
-
-| Check | Confidence | Production origin |
-|---|---|---|
-| Signature verification | proven | `51ad32e` |
-| **HMAC over the raw body** | **proven** | `51ad32e` — bank-transfer orders stuck in "confirming" **forever**; every event 401'd until Paystack stopped retrying |
-| Idempotency on replay | proven¹ / inconclusive | `claimWalletTransaction` — atomic claim so a webhook racing verify cannot double-credit |
-| Acknowledges promptly | proven | Paystack documents a 30s timeout |
-| Confirms with Paystack | inferred | never trust the webhook body |
-| Non-terminal statuses | advisory | `f4914ae` — good transactions marked FAILED; needed a `definitiveFailure` flag and a 30-min window |
-| Amounts are in kobo | advisory | `437bcb8` — a `/100` leaked into rider-facing text; a ₦3,700 payout displayed as ₦37 |
-| Refund ambiguity | advisory | string-matching `"already"` / `"revers"` / `"duplicate"` to avoid double refunds |
-
-¹ proven when `--state-url` is supplied.
-
-### The reference implementation
-
-The "fixed" target is not invented — it is [Peekup](https://usepeekup.com)'s webhook
-handler, reduced. That integration calls 12 Paystack endpoints in production and arrived
-at these patterns by shipping the bugs first:
-
-- **`server/index.ts`** — `express.json({ verify: (req, _res, buf) => { req.rawBody = buf } })`
-- **`server/lib/payments.ts`** — HMAC-SHA512 over the raw body, compared with
-  `crypto.timingSafeEqual`
-- **`server/routes.ts`** — `claimWalletTransaction()` claims a PENDING row before any
-  balance moves
-- **`PaymentVerifyResponse.definitiveFailure`** — the flag that stops a non-terminal
-  status being treated as death
-
----
+Each run gets an isolated ledger, so concurrent audits do not share replay state.
 
 ## Safety
 
-This tool initialises real transactions, so the guards are in code, not in prose:
+- Keys beginning with `sk_live_` are rejected.
+- Secret keys are removed from reports and logs.
+- Production startup does not load local environment files.
+- Hosted runs resolve and validate target addresses before connecting.
+- Hosted custom targets must use HTTPS.
+- A hosted state URL must share the webhook URL's origin.
+- Redirects are not followed.
+- Concurrent HTTP audits are capped and excess work returns `429`.
+- Each socket address is limited to ten audits per minute.
+- Request bodies and target URLs have size limits.
 
-- **Live keys are refused** before a single request is built. `sk_live_` throws
-  `LiveKeyRefused`. There is a test for it.
-- **No `.env` inheritance from parent directories.** This repo sits next to a production
-  codebase whose `.env` holds live keys; silently picking those up is exactly the
-  accident the guard exists to prevent.
-- **Keys are redacted** from every trace before it reaches a log or a browser.
-- **SSRF gate**: private, loopback, link-local (`169.254.169.254` — cloud metadata),
-  CGNAT and IPv6 ULA targets are refused, and redirects are never followed. The gate is
-  **configuration, not inference**: it opens only when `ALLOW_PRIVATE_TARGETS=1` is set,
-  which `npm run dev` does and `railway.json` deliberately does not.
-
-  An earlier revision decided this per-request from `req.ip`. With `trust proxy` enabled
-  that value is read out of `X-Forwarded-For`, so `X-Forwarded-For: 127.0.0.1` made a
-  remote caller look local and skipped the check entirely — a one-header SSRF into the
-  deployment's own network. `trust proxy` is now unset, `req.ip` is out of the security
-  path, and `src/ssrf.test.ts` asserts the spoof does not work.
-- **No money moves.** Transactions are initialised and left unpaid; no transfer is ever
-  initiated.
-
----
-
-## Running it
+For local browser convenience, `npm run dev` may load a gitignored `.env.local` file:
 
 ```bash
-npm install
-npm run dev                  # web UI on :3000, localhost targets permitted
-npm start                    # web UI, production posture (refuses private targets)
-npm run check -- --webhook-url=…   # CLI
-npm test                     # 12 tests: truth table + SSRF gate + precondition gate
+PAYSTACK_PREFILL_TEST_KEY=sk_test_…
+```
+
+The prefill endpoint works only in local mode and only for loopback requests.
+Secret keys stay in page memory and are not written to browser storage.
+
+Private and loopback targets remain blocked unless `ALLOW_PRIVATE_TARGETS=1` is set.
+The included samples and public HTTPS targets work without this setting.
+
+## Commands
+
+```bash
+npm run dev                  # Local web server with private targets enabled
+npm start                    # Hosted security posture
+npm run check -- --webhook-url=…
+npm run target:broken        # Standalone flawed sample on port 4001
+npm run target:fixed         # Standalone corrected sample on port 4002
+npm test
 npm run typecheck
 ```
 
-With a test key — see [SETUP.md](./SETUP.md) for creating a sandbox business:
+The CLI exits with code `1` when a check fails or a required precondition blocks the
+audit. This makes it suitable for CI.
 
-```bash
-npm run check -- --secret-key=sk_test_… --webhook-url=https://your-app.com/webhooks/paystack
-# or: export PAYSTACK_SECRET_KEY=sk_test_…
-```
+See [SETUP.md](./SETUP.md) for Paystack test-account setup.
 
-Exit code is `1` if any check fails **or if the run was blocked**, so it drops into CI
-as-is. Unknown flags are a hard error rather than a silent no-op — a flag that quietly
-downgrades a run is the same silent-failure shape this tool exists to catch.
+## Limitations
 
-### When the run stops with NO VERDICT
-
-If a correctly-signed event is rejected, the payload never reached your handler, so
-nothing downstream can be measured. The run stops there and reports one thing: why.
-
-This matters more than it looks. Without that gate the remaining checks report a false
-result and **most of them report green** — "signature verification" passes because the
-mis-signed event was rejected (so was the valid one), and the replay check reads
-"credited 0 times" as correct deduplication when nothing was ever processed. A clean
-board for an endpoint that was never reached is the worst output this tool could
-produce, and it is exactly the silent-green failure the whole project is about.
-
-The usual cause is that the key you supplied is not the key your endpoint verifies
-with — a different environment, a rotated secret, or a typo.
-
-### Deploying
-
-`railway.json` + `nixpacks.toml` are included. Railway is the right target here: this is
-a long-running Express server that makes **outbound** calls to arbitrary URLs and hosts
-its own demo targets in-process, so it wants a persistent process rather than a
-serverless function with an execution ceiling. Render or Fly work identically. Vercel and
-Netlify would need the demo targets split out.
-
-```bash
-railway up      # or: connect the repo in the Railway dashboard
-```
-
-No environment variables are required to deploy — the key is supplied per-run by the
-user, never stored server-side.
-
----
-
-## What I'd do next
-
-1. **Generate the missing contract.** The tool currently hand-writes its
-   `charge.success` fixture. The real prize is publishing a webhook schema — every event,
-   every field — and generating both the fixtures and the developer's types from it. That
-   turns this from a linter into the reference implementation of the spec I argued for.
-2. **Close the observability gap properly.** The replay check goes inconclusive against
-   black-box URLs. A tiny drop-in middleware (`@paystack/conformance-probe`) that exposes
-   a signed, read-only state endpoint in non-production would make every ledger-visible
-   check provable without asking anyone to hand over database access.
-3. **More events.** `transfer.success` / `transfer.failed` / `refund.processed` have
-   their own reconciliation traps — a reversed transfer that never re-credits is the
-   payout-side equivalent of the double credit.
-4. **Ship it as the docs' "test your integration" button.** The highest-value home for
-   this is not a standalone site. It is a step in the Paystack webhook documentation,
-   immediately after the code sample it is designed to catch.
+- Server-side verification is inferred from timing and requires code review for certainty.
+- Replay safety cannot be proven without the test-state control described above.
+- The checker currently uses a hand-written `charge.success` fixture.
+- Repository, payout, reconciliation, and monitoring controls are not inspected by the webhook audit.

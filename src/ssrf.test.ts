@@ -1,22 +1,12 @@
-/**
- * Regression tests for the SSRF gate.
- *
- * The bug these exist to prevent: the gate used to decide "is this caller local?"
- * from `req.ip`, which — with `trust proxy` enabled, as it was — is read out of the
- * client-supplied `X-Forwarded-For` header. `X-Forwarded-For: 127.0.0.1` made a
- * remote attacker look local and skipped the private-address check entirely, so a
- * deployed instance would happily fetch 169.254.169.254 and hand back the cloud
- * metadata credentials.
- *
- * The gate is now configuration-only. These tests hold that line.
- */
+/** SSRF gate regression tests. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { Server } from "node:http";
-import { createApp, isPrivateTarget } from "./app.ts";
+import { assertHostedTargetPolicy, createApp, isPrivateTarget } from "./app.ts";
+import { assertSafeTarget, isPrivateAddress } from "./safe-http.ts";
 
-async function boot(allowPrivateTargets: boolean) {
-  const app = createApp({ allowPrivateTargets });
+async function boot(allowPrivateTargets: boolean, prefillTestKey?: string) {
+  const app = createApp({ allowPrivateTargets, prefillTestKey });
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
@@ -29,9 +19,71 @@ async function boot(allowPrivateTargets: boolean) {
         headers: { "Content-Type": "application/json", ...headers },
         body: JSON.stringify(body),
       }),
+    getLocalConfig: () => fetch(`http://localhost:${port}/api/local-config`),
     close: () => new Promise<void>((r) => server.close(() => r())),
   };
 }
+
+test("hosted custom targets require HTTPS and same-origin state controls", () => {
+  assert.doesNotThrow(() => assertHostedTargetPolicy(
+    "https://hooks.example.com/paystack",
+    "https://hooks.example.com/test-state",
+  ));
+  assert.throws(() => assertHostedTargetPolicy("http://hooks.example.com/paystack"), /HTTPS/);
+  assert.throws(
+    () => assertHostedTargetPolicy(
+      "https://hooks.example.com/paystack",
+      "https://other.example.com/test-state",
+    ),
+    /same origin/,
+  );
+});
+
+test("hosted responses include baseline browser security headers", async () => {
+  const t = await boot(false);
+  try {
+    const sample = await t.post({ demoTarget: "fixed" });
+    assert.equal(sample.status, 200);
+    assert.equal(sample.headers.get("cache-control"), "no-store");
+    assert.equal(sample.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(sample.headers.get("x-frame-options"), "DENY");
+    assert.match(sample.headers.get("content-security-policy") ?? "", /frame-ancestors 'none'/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("client rate limits use the socket address, not forwarding headers", async () => {
+  const t = await boot(false);
+  try {
+    for (let index = 0; index < 10; index++) {
+      const response = await t.post({ demoTarget: "fixed" }, { "X-Forwarded-For": `203.0.113.${index}` });
+      assert.equal(response.status, 200);
+    }
+    const limited = await t.post({ demoTarget: "fixed" }, { "X-Forwarded-For": "8.8.8.8" });
+    assert.equal(limited.status, 429);
+    assert.match((await limited.json() as any).error, /Too many audits/);
+  } finally {
+    await t.close();
+  }
+});
+
+test("local key prefill is available only in explicitly local mode", async () => {
+  const local = await boot(true, "sk_test_local_fixture_only_000000000000");
+  const production = await boot(false, "sk_test_must_never_be_exposed_0000000");
+  try {
+    const localResponse = await local.getLocalConfig();
+    assert.equal(localResponse.status, 200);
+    assert.equal((await localResponse.json() as any).secretKey, "sk_test_local_fixture_only_000000000000");
+    assert.equal(localResponse.headers.get("cache-control"), "no-store");
+
+    const productionResponse = await production.getLocalConfig();
+    assert.equal(productionResponse.status, 404);
+  } finally {
+    await local.close();
+    await production.close();
+  }
+});
 
 const METADATA = "http://169.254.169.254/latest/meta-data/";
 
@@ -74,8 +126,7 @@ test("stateUrl is gated too, not just webhookUrl", async () => {
 test("the gate opens only when configuration says so", async () => {
   const t = await boot(true);
   try {
-    // Allowed through the gate — it then fails at the probe stage, which is fine:
-    // what matters is that it got past the check rather than being refused by it.
+    // The probe can fail after the configured gate allows it.
     const res = await t.post({ webhookUrl: "http://127.0.0.1:1/webhook" });
     const body: any = await res.json();
     assert.equal(res.status, 200, "configured instances may probe loopback");
@@ -90,7 +141,12 @@ test("isPrivateTarget covers the ranges that matter", () => {
     "http://169.254.169.254/latest/meta-data/", // cloud metadata
     "http://localhost:3000/x",
     "http://127.0.0.1/x",
+    "http://127.1/x",
+    "http://2130706433/x",
+    "http://0x7f000001/x",
     "http://[::1]/x",
+    "http://[::ffff:127.0.0.1]/x",
+    "http://[::ffff:7f00:1]/x",
     "http://10.1.2.3/x",
     "http://192.168.1.1/x",
     "http://172.16.0.1/x",
@@ -106,11 +162,28 @@ test("isPrivateTarget covers the ranges that matter", () => {
 
   for (const ok of [
     "https://api.example.com/webhook",
-    "http://203.0.113.10/webhook",
     "https://my-app.up.railway.app/webhooks/paystack",
     "http://172.32.0.1/x", // just outside 172.16/12
     "http://11.0.0.1/x",
   ]) {
     assert.equal(isPrivateTarget(ok), false, `${ok} should be allowed`);
+  }
+});
+
+test("the authoritative gate resolves hostnames and blocks mapped IPv6", async () => {
+  await assert.rejects(() => assertSafeTarget("http://localhost:3000/x"), /private|loopback|link-local/);
+  await assert.rejects(() => assertSafeTarget("http://[::ffff:127.0.0.1]/x"), /private|loopback|link-local/);
+  assert.equal(isPrivateAddress("::ffff:169.254.169.254"), true);
+});
+
+test("production posture refuses the IPv4-mapped IPv6 bypass", async () => {
+  const t = await boot(false);
+  try {
+    const res = await t.post({ webhookUrl: "http://[::ffff:127.0.0.1]:1/webhook" });
+    assert.equal(res.status, 400);
+    const body: any = await res.json();
+    assert.match(body.error, /Refusing to probe/);
+  } finally {
+    await t.close();
   }
 });

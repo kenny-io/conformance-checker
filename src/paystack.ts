@@ -3,13 +3,7 @@ import type { ApiCall } from "./types.ts";
 
 const API_BASE = "https://api.paystack.co";
 
-/**
- * Refuse to run against anything but a test key.
- *
- * This is a guard in the code, not a line in a README, because the failure mode it
- * prevents is "a tool that moves real money by accident". A live key is rejected
- * before a single request is built.
- */
+/** Reject live keys before building a request. */
 export class LiveKeyRefused extends Error {
   constructor(prefix: string) {
     super(
@@ -67,7 +61,7 @@ export class PaystackClient {
       try {
         body = raw ? JSON.parse(raw) : null;
       } catch {
-        // A non-JSON 2xx is itself worth showing in the trace rather than throwing.
+        // Keep non-JSON responses in the trace.
         body = { _nonJsonResponse: raw.slice(0, 400) };
       }
     } catch (err: any) {
@@ -158,7 +152,7 @@ export class PaystackClient {
   }
 }
 
-/** Keep the trace readable — deep provider payloads get truncated, not dropped. */
+/** Truncate deep provider responses for the trace. */
 function trimBody(body: any): unknown {
   if (body == null) return body;
   const json = JSON.stringify(body);
@@ -166,7 +160,7 @@ function trimBody(body: any): unknown {
   return { _truncated: true, _originalLength: json.length, raw: json.slice(0, 2000) + "…" };
 }
 
-/** Paystack's own scheme: HMAC-SHA512 of the raw payload bytes, keyed by the secret. */
+/** Sign raw payload bytes with HMAC-SHA512. */
 export function signPayload(rawBody: string, secretKey: string): string {
   return crypto.createHmac("sha512", secretKey).update(rawBody).digest("hex");
 }

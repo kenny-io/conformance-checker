@@ -23,12 +23,22 @@ unverified account**, which is the only mode this tool will run in.
 > If the key you copied starts with `sk_live_`, you are on the live tab. The
 > checker will refuse it with an explicit error rather than run.
 
-## 3. Point it at the checker
+## 3. Keep the key in your shell, not a file
 
 ```bash
-cp .env.example .env
-# paste the sk_test_ key into PAYSTACK_SECRET_KEY
+export PAYSTACK_SECRET_KEY=sk_test_…
+# or pass --secret-key=sk_test_… to the CLI
 ```
+
+The checker does not auto-load `.env` files or search parent directories. For local
+browser convenience, `npm run dev` may load a gitignored `.env.local` containing:
+
+```bash
+PAYSTACK_PREFILL_TEST_KEY=sk_test_...
+```
+
+Production startup does not load that file, and the local prefill endpoint is available
+only when private targets are explicitly enabled and the caller is loopback.
 
 ## 4. (Optional) Set a test webhook URL
 
@@ -44,11 +54,11 @@ paste your public URL → Save.
 ```bash
 npm install
 
-# Full run: live API trace + webhook conformance
+# Paystack API checks and webhook audit
 npm run check -- --webhook-url=https://your-app.com/webhooks/paystack
 
-# Or the web UI
-npm start
+# Or use the local web interface
+npm run dev
 ```
 
 ## What it will do to your test account
@@ -69,9 +79,9 @@ Nothing is charged, nothing settles, and no transfer is ever initiated. The
 transactions are left unpaid on purpose: an initialised-but-unpaid transaction is
 exactly the state the `abandoned-terminal` check needs to observe.
 
-## Confirmed against a real sandbox
+## Observed test-mode responses
 
-Verified on a live test account, so these are observations rather than expectations:
+Observed with a Paystack test account:
 
 | Call | Result |
 |---|---|
@@ -79,6 +89,5 @@ Verified on a live test account, so these are observations rather than expectati
 | `POST /refund` against that transaction | HTTP 400, message `"This transaction failed"` — prose, not a code |
 | `POST /transferrecipient` in test mode | HTTP 201, works without restriction |
 
-Six of the seven Phase 1 calls succeed on a fresh unverified sandbox. `/refund` is the
-one that fails, and it fails *because* the transaction was never paid — which is the
-point the advisory makes.
+Six of the seven API calls succeeded in the recorded run. `/refund` was rejected
+because the transaction was unpaid, which is the response the advisory examines.

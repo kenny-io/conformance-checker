@@ -1,5 +1,6 @@
 import { signPayload } from "./paystack.ts";
 import { accepted, chargeSuccessEvent, deliver, encodings, rejected, type Delivery } from "./probe.ts";
+import { requestUrl } from "./safe-http.ts";
 import type { CheckResult } from "./types.ts";
 
 const fmt = (d: Delivery) =>
@@ -13,113 +14,99 @@ export interface ProbeContext {
   reference: string;
   amountKobo: number;
   email: string;
-  /** Set when the target exposes /__state — unlocks the ledger-visible checks. */
   stateUrl?: string;
+  allowPrivateTargets?: boolean;
 }
 
-/**
- * CHECK 1 + 2 — signature verification, and which body it is computed over.
- *
- * Three deliveries give a truth table that separates the three implementations
- * developers actually ship. This is the check that makes the tool worth existing:
- * it is the only one that can PROVE the bug in Paystack's own documentation.
- *
- *   bad sig   pretty sig   verdict
- *   rejected  accepted     raw-body verification — correct
- *   rejected  rejected     JSON.stringify verification — the documented example
- *   accepted  accepted     no verification at all — critical
- *   accepted  rejected     incoherent — flagged for a human
- */
-/** Either the checks ran, or a precondition failed and nothing below can be trusted. */
 export type SignatureOutcome =
   | { blocked: CheckResult }
   | { checks: CheckResult[] };
 
 export async function signatureChecks(ctx: ProbeContext): Promise<SignatureOutcome> {
-  // Each probe carries its OWN reference. Sharing one would let a correctly
-  // idempotent endpoint answer the third probe as a duplicate, and if it signalled
-  // that with a non-2xx we would misread it as a signature rejection — failing an
-  // integration for being right. Independent references keep the three probes
-  // measuring only what they claim to measure.
-  const ref = (suffix: string) => ({ ...ctx, reference: `${ctx.reference}_${suffix}` });
+  const signatureEvent = chargeSuccessEvent({ ...ctx, reference: `${ctx.reference}_signature` });
+  const bodyEvent = chargeSuccessEvent({ ...ctx, reference: `${ctx.reference}_raw_body` });
+  const signatureEncoding = encodings(signatureEvent, ctx.secretKey);
+  const bodyEncoding = encodings(bodyEvent, ctx.secretKey);
 
-  const encControl = encodings(chargeSuccessEvent(ref("sig1")), ctx.secretKey);
-  const encBad = encodings(chargeSuccessEvent(ref("sig2")), ctx.secretKey);
-  const encPretty = encodings(chargeSuccessEvent(ref("sig3")), ctx.secretKey);
-
-  const control = await deliver(ctx.webhookUrl, "valid signature, compact body", encControl.compact.raw, encControl.compact.sig);
+  const control = await deliver(
+    ctx.webhookUrl,
+    "valid signature control",
+    signatureEncoding.compact.raw,
+    signatureEncoding.compact.sig,
+    ctx.allowPrivateTargets,
+  );
   const bad = await deliver(
     ctx.webhookUrl,
     "invalid signature",
-    encBad.compact.raw,
-    signPayload(encBad.compact.raw, "sk_test_deliberately_the_wrong_secret"),
+    signatureEncoding.compact.raw,
+    signPayload(signatureEncoding.compact.raw, "sk_test_deliberately_the_wrong_secret"),
+    ctx.allowPrivateTargets,
   );
-  const pretty = await deliver(ctx.webhookUrl, "valid signature, pretty-printed body", encPretty.pretty.raw, encPretty.pretty.sig);
+  const pretty = await deliver(
+    ctx.webhookUrl,
+    "valid signature, pretty-printed body",
+    bodyEncoding.pretty.raw,
+    bodyEncoding.pretty.sig,
+    ctx.allowPrivateTargets,
+  );
+  const compact = await deliver(
+    ctx.webhookUrl,
+    "valid signature, compact body",
+    bodyEncoding.compact.raw,
+    bodyEncoding.compact.sig,
+    ctx.allowPrivateTargets,
+  );
 
-  const evidence = [fmt(control), fmt(bad), fmt(pretty)];
+  const evidence = [fmt(control), fmt(bad), fmt(compact), fmt(pretty)];
 
-  if (control.transportError) {
+  if ([control, bad, compact, pretty].some((delivery) => delivery.transportError)) {
     return {
       blocked: {
-        id: "unreachable",
-        title: "Endpoint unreachable",
-        stake: "An unverified webhook endpoint lets anyone credit any account.",
+        id: "incomplete-delivery",
+        title: "No verdict possible — a probe did not complete",
+        stake: "Without signature verification, forged events may reach payment logic.",
         status: "unknown",
         confidence: "inconclusive",
-        summary: `Could not reach ${ctx.webhookUrl}. Nothing was tested.`,
+        summary: `At least one required delivery to ${ctx.webhookUrl} did not complete. ` +
+          "The checker needs every probe before it can assess signature handling.",
         evidence,
-        remediation: "Check the URL is publicly reachable and accepting POST.",
+        remediation: "Restore reliable delivery, then re-run the complete probe set.",
       },
     };
   }
 
-  // ── PRECONDITION ──────────────────────────────────────────────────────────
-  // Both correctly-signed probes were rejected. The payload never reached the
-  // handler, so every check below would be measuring the door, not the room.
-  //
-  // This has to be a hard stop rather than a set of failures, because the
-  // downstream checks fail GREEN when it happens: "signature verification"
-  // passes on the strength of the mis-signed event being rejected (so was the
-  // valid one), and the replay check reads "credited 0 times" as correct
-  // deduplication when nothing was ever processed. A tool that reports a clean
-  // board for an endpoint it never reached is worse than no tool — it is the
-  // same silent-green failure this whole project exists to catch.
-  if (!accepted(control) && !accepted(pretty)) {
+  if (!accepted(control) && !accepted(compact) && !accepted(pretty)) {
     return {
       blocked: {
         id: "precondition-signing-secret",
         title: "No verdict possible — a correctly-signed event was rejected",
-        stake: "Every check below would report a false result, most of them green.",
+        stake: "Downstream results would be unreliable if valid events never reach the handler.",
         status: "unknown",
         confidence: "inconclusive",
         summary:
-          `Both correctly-signed probes were rejected (HTTP ${control.status}). The endpoint ` +
-          "never processed anything, so no conformance verdict can be drawn. The usual cause " +
-          "is that the key given here is not the key the endpoint verifies with — a different " +
-          "environment, a rotated secret, or a typo. Nothing below was run.",
+          `Every correctly signed control was rejected (first response: HTTP ${control.status}). The endpoint ` +
+          "did not process them, so the remaining checks were skipped. The supplied key may not " +
+          "match the key used by the endpoint.",
         evidence,
         remediation:
-          "Check that the secret key supplied here is the same one the endpoint uses to " +
-          "verify `x-paystack-signature`, then re-run. If the endpoint rejects everything by " +
-          "design (an allowlist, or WAF), point the checker at it from a permitted origin.",
+          "Confirm that the endpoint uses this key to verify `x-paystack-signature`, then run the " +
+          "audit again. If an allowlist or firewall blocks the probes, allow the checker first.",
       },
     };
   }
 
   const results: CheckResult[] = [];
 
-  // ── Does it verify at all? ────────────────────────────────────────────────
-  if (accepted(bad)) {
+  if (accepted(control) && accepted(bad)) {
     results.push({
       id: "signature-verification",
       title: "Signature verification",
-      stake: "An unverified webhook endpoint lets anyone credit any account.",
+      stake: "Without signature verification, forged events may reach payment logic.",
       status: "fail",
-      confidence: accepted(control) ? "inferred" : "proven",
+      confidence: "inferred",
       summary:
-        "A deliberately mis-signed event was accepted with a 2xx. The endpoint appears to " +
-        "process events without checking `x-paystack-signature`, so anyone who learns the " +
-        "URL can post a fabricated `charge.success`.",
+        "A deliberately mis-signed event returned 2xx. The endpoint may be processing events " +
+        "without verifying `x-paystack-signature`.",
       evidence,
       caveats: [
         "A 2xx can legitimately mean 'rejected, but acknowledged so Paystack stops retrying'. " +
@@ -127,94 +114,87 @@ export async function signatureChecks(ctx: ProbeContext): Promise<SignatureOutco
         "Confirm by checking whether the mis-signed event actually changed state on your side.",
       ],
       remediation:
-        "Verify HMAC-SHA512 over the raw body before doing any work, and compare with " +
-        "crypto.timingSafeEqual — not ==.",
-      peekup: {
-        commit: "51ad32e",
-        note: "Peekup returns 401 on signature mismatch; that is what a passing endpoint looks like.",
-      },
+        "Verify HMAC-SHA512 over the raw body before processing the event. Compare signatures " +
+        "with `crypto.timingSafeEqual`.",
     });
-  } else {
+  } else if (accepted(control) && rejected(bad)) {
     results.push({
       id: "signature-verification",
       title: "Signature verification",
-      stake: "An unverified webhook endpoint lets anyone credit any account.",
+      stake: "Without signature verification, forged events may reach payment logic.",
       status: "pass",
       confidence: "proven",
       summary: `A mis-signed event was rejected with HTTP ${bad.status}. The endpoint checks the signature.`,
       evidence,
     });
+  } else {
+    results.push({
+      id: "signature-verification",
+      title: "Signature verification",
+      stake: "Without signature verification, forged events may reach payment logic.",
+      status: "unknown",
+      confidence: "inconclusive",
+      summary:
+        "The valid and invalid signature controls were both rejected, so the response difference " +
+        "needed for a signature verdict was not observed.",
+      evidence,
+      remediation: "Confirm the endpoint accepts the valid control, then run the audit again.",
+    });
   }
 
-  // ── Which bytes does it hash? ─────────────────────────────────────────────
-  const verifies = !accepted(bad);
+  const verifies = accepted(control) && rejected(bad);
   if (!verifies) {
     results.push({
       id: "raw-body-hmac",
       title: "HMAC computed over the raw body",
-      stake: "Hashing a re-serialised body silently 401s every real event, then Paystack gives up.",
+      stake: "Re-serialising JSON can reject a correctly signed event.",
       status: "unknown",
       confidence: "inconclusive",
       summary:
-        "Not applicable while signatures are not being verified at all. Fix the check above, " +
-        "then re-run — this probe is the one that tells you whether you fixed it correctly.",
+        "This check requires working signature verification. Fix the signature check, then run " +
+        "the audit again.",
       evidence,
     });
     return { checks: results };
   }
 
-  if (accepted(control) && accepted(pretty)) {
+  if (accepted(compact) && accepted(pretty)) {
     results.push({
       id: "raw-body-hmac",
       title: "HMAC computed over the raw body",
-      stake: "Hashing a re-serialised body silently 401s every real event, then Paystack gives up.",
+      stake: "Re-serialising JSON can reject a correctly signed event.",
       status: "pass",
       confidence: "proven",
       summary:
         "Both a compact and a pretty-printed body verified successfully against signatures " +
-        "computed over their own bytes. The implementation hashes what was actually received, " +
-        "not a re-serialisation of it.",
+        "computed over their exact bytes. The endpoint hashes the body it received.",
       evidence,
-      peekup: {
-        commit: "51ad32e",
-        note: "This is the behaviour Peekup had to switch to, via express.json's `verify` callback.",
-      },
     });
-  } else if (accepted(control) && rejected(pretty)) {
+  } else if (accepted(compact) && rejected(pretty)) {
     results.push({
       id: "raw-body-hmac",
       title: "HMAC computed over the raw body",
-      stake: "Hashing a re-serialised body silently 401s every real event, then Paystack gives up.",
+      stake: "Re-serialising JSON can reject a correctly signed event.",
       status: "fail",
       confidence: "proven",
       summary:
-        "A correctly-signed event was REJECTED purely because its bytes were formatted " +
-        "differently. The signature is being computed over a re-serialisation of the parsed " +
-        "body — `JSON.stringify(req.body)` — which is exactly what Paystack's own webhook " +
-        "documentation demonstrates. This endpoint only works while every payload happens to " +
-        "survive a JSON round-trip byte-for-byte.",
+        "A correctly signed event was rejected only when its formatting changed. The endpoint " +
+        "appears to hash re-serialised JSON instead of the exact bytes it received.",
       evidence,
       remediation:
-        "Capture the raw bytes and hash those. In Express: " +
+        "Capture and hash the raw bytes. In Express: " +
         "`express.json({ verify: (req, _res, buf) => { req.rawBody = buf } })`, then " +
         "`createHmac('sha512', secret).update(req.rawBody)`.",
-      peekup: {
-        commit: "51ad32e",
-        note:
-          "Peekup shipped this exact bug. Bank-transfer orders sat in 'confirming' forever " +
-          "because every event 401'd until Paystack stopped retrying after 72 hours.",
-      },
     });
   } else {
     results.push({
       id: "raw-body-hmac",
       title: "HMAC computed over the raw body",
-      stake: "Hashing a re-serialised body silently 401s every real event, then Paystack gives up.",
+      stake: "Re-serialising JSON can reject a correctly signed event.",
       status: "warn",
       confidence: "inconclusive",
       summary:
-        "The responses do not fit any of the three known implementations — the control " +
-        "delivery did not behave as expected, so the pretty-printed result cannot be read.",
+        "The control delivery did not behave as expected, so the formatting result is inconclusive.",
       evidence,
       remediation: "Check the endpoint returns 2xx for a genuinely valid Paystack event first.",
     });
@@ -223,56 +203,111 @@ export async function signatureChecks(ctx: ProbeContext): Promise<SignatureOutco
   return { checks: results };
 }
 
-/**
- * CHECK 3 — replay / idempotency.
- *
- * Honest limitation: a double credit happens in a database this tool cannot see.
- * Against a black-box URL the best available signal is that the endpoint does not
- * ERROR on a replay — which says nothing about whether it credited twice. So the
- * black-box verdict is inconclusive by construction, and the check upgrades itself
- * to proven when the target exposes an introspection endpoint.
- */
 export async function replayCheck(ctx: ProbeContext): Promise<CheckResult> {
   const event = chargeSuccessEvent(ctx);
   const enc = encodings(event, ctx.secretKey);
 
-  const first = await deliver(ctx.webhookUrl, "first delivery", enc.compact.raw, enc.compact.sig);
-  const replay = await deliver(ctx.webhookUrl, "identical replay", enc.compact.raw, enc.compact.sig);
-  const evidence = [fmt(first), fmt(replay)];
-
   const base: Omit<CheckResult, "status" | "confidence" | "summary"> = {
     id: "replay-idempotency",
     title: "Idempotency on replayed events",
-    stake:
-      "Paystack retries an unacknowledged event every 3 minutes, then hourly for 72 hours. " +
-      "A non-idempotent handler credits the wallet once per retry.",
-    evidence,
+    stake: "Without an idempotency guard, a retried event can repeat a financial effect.",
+    evidence: [],
     remediation:
-      "Key on the event reference and claim it atomically before touching a balance — " +
-      "a conditional UPDATE that returns zero rows on the second attempt.",
-    peekup: {
-      commit: "server/routes.ts",
-      note:
-        "Peekup's claimWalletTransaction() atomically claims a PENDING transaction so a " +
-        "webhook racing its own verify endpoint cannot double-credit.",
-    },
+      "Use the event reference as an idempotency key. Claim it atomically before changing a balance.",
   };
 
-  if (ctx.stateUrl) {
-    const state = await readState(ctx.stateUrl);
-    if (state) {
-      evidence.push(`ledger after 2 identical deliveries: credited ${state.credits} time(s), balance ${state.balance}`);
-      const doubled = state.credits > 1;
-      return {
-        ...base,
-        status: doubled ? "fail" : "pass",
-        confidence: "proven",
-        summary: doubled
-          ? `The same event was credited ${state.credits} times. In production Paystack's retry ` +
-            `policy would do this to you without anyone touching the system.`
-          : "The replayed event was recognised and not credited a second time.",
-      };
-    }
+  if (!ctx.stateUrl) {
+    return {
+      ...base,
+      status: "unknown",
+      confidence: "inconclusive",
+      summary:
+        "HTTP responses cannot show whether financial state changed twice. Add a test-state control " +
+        "URL to measure the effect of the replay.",
+    };
+  }
+
+  const beforeReset = await readState(ctx.stateUrl, ctx.allowPrivateTargets);
+  if (beforeReset) base.evidence.push(`state before reset: credits ${beforeReset.credits}, balance ${beforeReset.balance}`);
+
+  const reset = await resetState(ctx.stateUrl, ctx.allowPrivateTargets);
+  base.evidence.push(reset.evidence);
+  if (!reset.ok) {
+    return {
+      ...base,
+      status: "unknown",
+      confidence: "inconclusive",
+      summary: "The test-state control could not be reset, so existing state might affect the result.",
+    };
+  }
+
+  const baseline = await readState(ctx.stateUrl, ctx.allowPrivateTargets);
+  if (!baseline) {
+    return {
+      ...base,
+      status: "unknown",
+      confidence: "inconclusive",
+      summary: "The test-state control did not return a valid baseline after reset.",
+    };
+  }
+  base.evidence.push(`baseline after reset: credits ${baseline.credits}, balance ${baseline.balance}`);
+
+  const first = await deliver(ctx.webhookUrl, "first delivery", enc.compact.raw, enc.compact.sig, ctx.allowPrivateTargets);
+  const replay = await deliver(ctx.webhookUrl, "identical replay", enc.compact.raw, enc.compact.sig, ctx.allowPrivateTargets);
+  base.evidence.push(fmt(first), fmt(replay));
+
+  if (first.transportError || replay.transportError) {
+    return {
+      ...base,
+      status: "unknown",
+      confidence: "inconclusive",
+      summary: "One of the two replay deliveries did not complete, so the pair cannot support a verdict.",
+    };
+  }
+
+  if (!accepted(first) || !accepted(replay)) {
+    return {
+      ...base,
+      status: "unknown",
+      confidence: "inconclusive",
+      summary:
+        "Both deliveries must be accepted before their financial effects can be compared. " +
+        `The endpoint returned HTTP ${first.status} and HTTP ${replay.status}.`,
+    };
+  }
+
+  const final = await readState(ctx.stateUrl, ctx.allowPrivateTargets);
+  if (!final) {
+    return {
+      ...base,
+      status: "unknown",
+      confidence: "inconclusive",
+      summary: "The test-state control could not be read after delivery.",
+    };
+  }
+
+  const creditDelta = final.credits - baseline.credits;
+  const balanceDelta = final.balance - baseline.balance;
+  base.evidence.push(
+    `state delta after 2 identical deliveries: credits +${creditDelta}, balance +${balanceDelta}`,
+  );
+
+  if (creditDelta > 1) {
+    return {
+      ...base,
+      status: "fail",
+      confidence: "proven",
+      summary: `The repeated event produced ${creditDelta} financial effects. The handler is not replay-safe.`,
+    };
+  }
+
+  if (creditDelta === 1) {
+    return {
+      ...base,
+      status: "pass",
+      confidence: "proven",
+      summary: "Two accepted deliveries produced one financial effect. The replay was deduplicated.",
+    };
   }
 
   return {
@@ -280,70 +315,78 @@ export async function replayCheck(ctx: ProbeContext): Promise<CheckResult> {
     status: "unknown",
     confidence: "inconclusive",
     summary:
-      "Both deliveries were accepted, which is the correct response either way — an idempotent " +
-      "handler and a double-crediting one are indistinguishable from outside. This tool will not " +
-      "guess about a money bug. Verify by checking whether the balance moved twice, or expose a " +
-      "read-only state endpoint and re-run with --state-url.",
+      "Both deliveries were accepted, but the test-state control recorded no financial effect. " +
+      "The checker cannot prove replay safety without one observable baseline effect.",
   };
 }
 
-/** CHECK 4 — how fast the endpoint acknowledges. Fully observable. */
 export function latencyCheck(deliveries: Delivery[]): CheckResult {
-  const timed = deliveries.filter((d) => !d.transportError);
+  const timed = deliveries.filter((d) => !d.transportError && accepted(d));
+  if (!timed.length) {
+    return {
+      id: "ack-latency",
+      title: "Acknowledges promptly",
+      stake: "Paystack documents a 30-second timeout; an unreachable endpoint cannot be timed.",
+      status: "unknown",
+      confidence: "inconclusive",
+      summary: "No accepted delivery completed, so acknowledgement latency could not be measured.",
+      evidence: deliveries.map(fmt),
+      remediation: "Restore reliable delivery, then re-run before drawing a latency verdict.",
+    };
+  }
   const slowest = Math.max(0, ...timed.map((d) => d.ms));
   const evidence = timed.map(fmt);
 
-  // Paystack documents a 30s request timeout in test mode.
-  const status = slowest > 10_000 ? "fail" : slowest > 2_000 ? "warn" : "pass";
+  const status = slowest > 8_000 ? "fail" : slowest > 2_000 ? "warn" : "pass";
   return {
     id: "ack-latency",
     title: "Acknowledges promptly",
-    stake:
-      "Paystack documents a 30-second timeout. A handler that does its work before replying " +
-      "eventually times out, which Paystack reads as failure and retries — amplifying any " +
-      "idempotency bug you already have.",
+    stake: "Slow acknowledgements can trigger retries and duplicate processing.",
     status,
     confidence: "proven",
     summary:
       status === "pass"
         ? `Slowest acknowledgement was ${slowest}ms — comfortably inside the timeout.`
-        : `Slowest acknowledgement was ${slowest}ms. Long-running work appears to happen before the response.`,
-    evidence,
+        : `Slowest accepted acknowledgement was ${slowest}ms. Work may be delaying the response.`,
+    evidence: deliveries.map(fmt),
     remediation: status === "pass" ? undefined : "Return 200 immediately and process the event asynchronously.",
   };
 }
 
-/**
- * CHECK 5 — does the handler verify server-side, or trust the payload?
- *
- * Deliberately INFERRED, never proven. A handler that calls /transaction/verify makes
- * an outbound TLS round-trip to api.paystack.co before replying; one that trusts the
- * webhook body does not. That shows up as a latency floor. It is a real signal and a
- * weak one, and the report says so rather than dressing it up.
- */
 export function serverSideVerifyCheck(deliveries: Delivery[]): CheckResult {
   const timed = deliveries.filter((d) => !d.transportError && d.status >= 200 && d.status < 300);
-  const fastest = timed.length ? Math.min(...timed.map((d) => d.ms)) : 0;
+  if (!timed.length) {
+    return {
+      id: "server-side-verify",
+      title: "Confirms the charge with Paystack",
+      stake: "Confirm the transaction with Paystack before trusting webhook payment details.",
+      status: "unknown",
+      confidence: "inconclusive",
+      summary: "No accepted timing sample completed, so this weak latency signal cannot be read.",
+      evidence: deliveries.map(fmt),
+      remediation: "Restore reliable delivery, then inspect the handler for a server-side verify call.",
+    };
+  }
+  const fastest = Math.min(...timed.map((d) => d.ms));
   const looksLocal = timed.length > 0 && fastest < 80;
 
   return {
     id: "server-side-verify",
     title: "Confirms the charge with Paystack",
-    stake:
-      "A webhook body is an assertion from the network. Only /transaction/verify is authoritative.",
+    stake: "Confirm the transaction with Paystack before trusting webhook payment details.",
     status: looksLocal ? "warn" : "pass",
     confidence: "inferred",
     summary: looksLocal
       ? `Accepted events came back in as little as ${fastest}ms, which is faster than a round-trip ` +
-        `to api.paystack.co usually completes. That is consistent with trusting the payload rather ` +
-        `than confirming it.`
+        `to api.paystack.co usually completes. The handler may be trusting the event without ` +
+        `confirming the transaction.`
       : `Accepted events took at least ${fastest}ms, consistent with an outbound confirmation call.`,
     evidence: timed.map(fmt),
     caveats: [
       "Latency is circumstantial. A cached verify, a co-located server, or a queued confirmation " +
         "would all produce a fast response from a correct integration.",
       "Equally, a slow-but-wrong handler could look like a correct one.",
-      "Treat this as a prompt to check the code, not as a finding.",
+      "Use this result as a code-review prompt, not a confirmed finding.",
     ],
     remediation: looksLocal
       ? "Call GET /transaction/verify/:reference and trust its amount and status over the webhook body."
@@ -351,16 +394,30 @@ export function serverSideVerifyCheck(deliveries: Delivery[]): CheckResult {
   };
 }
 
-async function readState(stateUrl: string): Promise<{ credits: number; balance: number } | null> {
+async function readState(stateUrl: string, allowPrivateTargets = false): Promise<{ credits: number; balance: number } | null> {
   try {
-    // redirect: "manual" — a public URL that 302s to 169.254.169.254 must not be
-    // followed past the gate that already vetted the original URL.
-    const res = await fetch(stateUrl, { signal: AbortSignal.timeout(5000), redirect: "manual" });
+    // Redirects stay disabled after URL validation.
+    const res = await requestUrl(stateUrl, { timeoutMs: 3000, allowPrivateTargets });
     if (!res.ok) return null;
     const body: any = await res.json();
     if (typeof body?.credits !== "number") return null;
     return { credits: body.credits, balance: body.balance ?? 0 };
   } catch {
     return null;
+  }
+}
+
+async function resetState(
+  stateUrl: string,
+  allowPrivateTargets = false,
+): Promise<{ ok: boolean; evidence: string }> {
+  try {
+    const res = await requestUrl(stateUrl, { method: "DELETE", timeoutMs: 3000, allowPrivateTargets });
+    return {
+      ok: res.ok,
+      evidence: `state reset: HTTP ${res.status}${res.ok ? "" : " (rejected)"}`,
+    };
+  } catch (error: any) {
+    return { ok: false, evidence: `state reset: transport error — ${error?.message ?? String(error)}` };
   }
 }

@@ -1,14 +1,10 @@
-/**
- * The truth table is the load-bearing logic of this tool, so it gets a test that
- * boots both demo targets for real and asserts the verdicts end to end.
- *
- * Run: npm test
- */
+/** End-to-end verdicts for both sample handlers. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
 import type { Server } from "node:http";
 import { mountBroken, mountFixed, mountState, newLedger } from "./targets/handlers.ts";
+import { DEMO_SECRET } from "./targets/shared.ts";
 import { run } from "./runner.ts";
 
 async function boot(kind: "broken" | "fixed"): Promise<{ port: number; close: () => Promise<void> }> {
@@ -34,6 +30,7 @@ test("broken target: signature verified, but over the wrong bytes", async () => 
     const report = await run({
       webhookUrl: `http://localhost:${t.port}/webhook`,
       stateUrl: `http://localhost:${t.port}/__state`,
+      allowPrivateTargets: true,
     });
 
     const sig = verdict(report.checks, "signature-verification");
@@ -57,6 +54,7 @@ test("fixed target: passes every provable check", async () => {
     const report = await run({
       webhookUrl: `http://localhost:${t.port}/webhook`,
       stateUrl: `http://localhost:${t.port}/__state`,
+      allowPrivateTargets: true,
     });
 
     for (const id of ["signature-verification", "raw-body-hmac", "replay-idempotency", "ack-latency"]) {
@@ -68,11 +66,32 @@ test("fixed target: passes every provable check", async () => {
   }
 });
 
+test("the local target secret is never sent to Paystack", async () => {
+  const t = await boot("fixed");
+  try {
+    const report = await run({
+      secretKey: DEMO_SECRET,
+      webhookUrl: `http://localhost:${t.port}/webhook`,
+      stateUrl: `http://localhost:${t.port}/__state`,
+      allowPrivateTargets: true,
+      paystackClientFactory: () => {
+        throw new Error("local demo secret reached the Paystack client");
+      },
+    });
+
+    assert.equal(report.lifecycle.ran, false);
+    assert.match(report.lifecycle.skippedReason ?? "", /local probe deliveries/);
+    assert.equal(report.summary.fail, 0);
+  } finally {
+    await t.close();
+  }
+});
+
 test("replay check refuses to guess without state introspection", async () => {
   const t = await boot("broken");
   try {
     // No stateUrl — the double credit is real but invisible from outside.
-    const report = await run({ webhookUrl: `http://localhost:${t.port}/webhook` });
+    const report = await run({ webhookUrl: `http://localhost:${t.port}/webhook`, allowPrivateTargets: true });
     const replay = verdict(report.checks, "replay-idempotency");
     assert.equal(replay.confidence, "inconclusive");
     assert.equal(replay.status, "unknown", "must not report a money bug it cannot see");

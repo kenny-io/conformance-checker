@@ -1,17 +1,4 @@
-/**
- * The precondition gate.
- *
- * A mismatched signing secret makes every probe 401. Before this gate existed the
- * checker read that total rejection as SUCCESS — "signature verification" passed
- * because the mis-signed event was rejected (so was the valid one), and the replay
- * check read "credited 0 times" as correct deduplication when nothing had been
- * processed at all. A developer pointing this at staging with the wrong key got
- * `4 pass · 0 fail`: a clean bill of health for an endpoint it never reached.
- *
- * That is the one failure this tool must never have. These tests hold the line.
- *
- * Run: npm test
- */
+/** Precondition regression tests. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -33,24 +20,34 @@ async function bootFixed(): Promise<{ port: number; close: () => Promise<void> }
   return { port: (server.address() as any).port, close: () => new Promise((r) => server.close(() => r())) };
 }
 
-// A syntactically valid test key that is NOT the one the target verifies with.
+// Valid format, wrong signing secret.
 const WRONG_KEY = "sk_test_this_is_not_the_targets_secret_0000";
+const fakeClientFactory = () => ({
+  calls: [],
+  listBanks: async () => ({ ok: true, status: 200, body: {} }),
+  initializeTransaction: async () => ({ ok: true, status: 200, body: { data: {} } }),
+  verifyTransaction: async () => ({ ok: true, status: 200, body: { data: { status: "abandoned", amount: 5000 } } }),
+  createCustomer: async () => ({ ok: true, status: 200, body: {} }),
+  createDedicatedAccount: async () => ({ ok: true, status: 200, body: {} }),
+  createTransferRecipient: async () => ({ ok: true, status: 201, body: {} }),
+  refund: async () => ({ ok: false, status: 400, body: { message: "This transaction failed" } }),
+}) as any;
 
 test("a mismatched signing secret blocks the run instead of passing it", async () => {
   const t = await bootFixed();
   try {
-    // Port is random, so the demo-target auto-detection does not apply — this is
-    // the real-developer path: their own endpoint, the wrong key.
+    // Random ports use the custom endpoint path.
     const report = await run({
       secretKey: WRONG_KEY,
       webhookUrl: `http://localhost:${t.port}/webhook`,
       stateUrl: `http://localhost:${t.port}/__state`,
+      allowPrivateTargets: true,
+      paystackClientFactory: fakeClientFactory,
     });
 
     assert.equal(report.blocked, true, "the run must be marked blocked");
 
-    // Phase 1's advisories legitimately survive — they are real API observations and
-    // owe nothing to the webhook probes. What must NOT survive is any Phase 2 verdict.
+    // API advisories may remain, but probe verdicts must not.
     const gate = report.checks.find((c) => c.id === "precondition-signing-secret");
     assert.ok(gate, "the run must say why it stopped");
     assert.equal(gate!.confidence, "inconclusive");
@@ -70,10 +67,11 @@ test("a blocked run reports no passes — the regression that started this", asy
       secretKey: WRONG_KEY,
       webhookUrl: `http://localhost:${t.port}/webhook`,
       stateUrl: `http://localhost:${t.port}/__state`,
+      allowPrivateTargets: true,
+      paystackClientFactory: fakeClientFactory,
     });
 
-    // The old behaviour was 4 pass / 0 fail here. A zero fail count must never be
-    // readable as success, so assert the absence of passes directly.
+    // A blocked run must not contain passes.
     assert.equal(report.summary.pass, 0, "a blocked run must never report a pass");
     assert.ok(
       !report.checks.some((c) => c.id === "replay-idempotency"),
@@ -91,11 +89,11 @@ test("a blocked run reports no passes — the regression that started this", asy
 test("the correct secret still produces a full verdict", async () => {
   const t = await bootFixed();
   try {
-    // The demo targets verify with DEMO_SECRET; supplying no key makes the checker
-    // sign with it, which is the matched case. The gate must stay out of the way.
+    // No key uses the matching demo secret.
     const report = await run({
       webhookUrl: `http://localhost:${t.port}/webhook`,
       stateUrl: `http://localhost:${t.port}/__state`,
+      allowPrivateTargets: true,
     });
 
     assert.ok(!report.blocked, "a matched secret must not be blocked");
@@ -106,9 +104,7 @@ test("the correct secret still produces a full verdict", async () => {
 });
 
 test("the bundled demo targets survive a real key being supplied", async () => {
-  // Regression: supplying a real sk_test_ key used to make the checker sign with it
-  // while the demo targets still verified with DEMO_SECRET, so both demos returned an
-  // identical, meaningless green board. Demo targets are now signed for explicitly.
+  // Demo targets always use their own signing secret.
   const app = express();
   const ledger = newLedger();
   mountFixed(app, "/demo/fixed", ledger);
@@ -126,6 +122,9 @@ test("the bundled demo targets survive a real key being supplied", async () => {
       secretKey: WRONG_KEY, // stands in for "any key the user pasted"
       webhookUrl: `http://localhost:${port}/demo/fixed/webhook`,
       stateUrl: `http://localhost:${port}/demo/fixed/__state`,
+      allowPrivateTargets: true,
+      demoTarget: true,
+      paystackClientFactory: fakeClientFactory,
     });
 
     assert.ok(!report.blocked, "a demo target must never block on the user's key");
