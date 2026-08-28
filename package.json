@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "express": "^4.19.2",
+    "serverless-http": "4.0.0",
     "tsx": "^4.19.0"
   },
   "devDependencies": {

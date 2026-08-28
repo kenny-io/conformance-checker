@@ -27,6 +27,15 @@ test webhook URL you control.
 Use `npm run dev` for local targets. Hosted mode accepts public HTTPS targets but
 continues to reject private, loopback, link-local, and reserved addresses.
 
+## Deploy to Netlify
+
+The included `netlify.toml` publishes the browser interface and runs the API as a
+Netlify Function. Connect the repository to Netlify and deploy with the committed
+settings; no dashboard build fields are required.
+
+Netlify-hosted audits accept public HTTPS webhook URLs. Use local development for
+localhost or private-network targets.
+
 ## What it checks
 
 | Check | What the checker looks for |

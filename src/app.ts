@@ -2,14 +2,12 @@ import express from "express";
 import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { run } from "./runner.ts";
 import { LiveKeyRefused } from "./paystack.ts";
 import { mountBroken, mountFixed, mountState, newLedger } from "./targets/handlers.ts";
+import { startSampleTarget } from "./targets/runtime.ts";
 import { assertSafeTarget, isPrivateAddress, UnsafeTargetError } from "./safe-http.ts";
 import type { Ledger } from "./targets/shared.ts";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 /** Fast host check. Network requests use assertSafeTarget(). */
 export function isPrivateTarget(raw: string): boolean {
@@ -29,6 +27,7 @@ export function isPrivateTarget(raw: string): boolean {
 export interface AppOptions {
   allowPrivateTargets?: boolean;
   prefillTestKey?: string;
+  serveStatic?: boolean;
 }
 
 export function assertHostedTargetPolicy(webhookUrl?: string, stateUrl?: string): void {
@@ -56,6 +55,7 @@ export function assertHostedTargetPolicy(webhookUrl?: string, stateUrl?: string)
 export function createApp(opts: AppOptions = {}) {
   const allowPrivateTargets = opts.allowPrivateTargets ?? process.env.ALLOW_PRIVATE_TARGETS === "1";
   const prefillTestKey = opts.prefillTestKey ?? process.env.PAYSTACK_PREFILL_TEST_KEY;
+  const serveStatic = opts.serveStatic ?? true;
   const app = express();
   let activeRuns = 0;
   const maxActiveRuns = 2;
@@ -101,16 +101,19 @@ export function createApp(opts: AppOptions = {}) {
   mountState(app, "/demo/fixed", ledgerFor("fixed"), resetLedger("fixed"));
 
   app.use(express.json({ limit: "256kb" }));
-  app.use(express.static(path.join(__dirname, "..", "public"), {
-    setHeaders: (res, filePath) => {
-      if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-store");
-    },
-  }));
+  if (serveStatic) {
+    const publicDirectory = path.join(process.cwd(), "public");
+    app.use(express.static(publicDirectory, {
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith(".html")) res.setHeader("Cache-Control", "no-store");
+      },
+    }));
 
-  app.get("/audit", (_req, res) => {
-    res.setHeader("Cache-Control", "no-store");
-    res.sendFile(path.join(__dirname, "..", "public", "audit.html"));
-  });
+    app.get("/audit", (_req, res) => {
+      res.setHeader("Cache-Control", "no-store");
+      res.sendFile(path.join(publicDirectory, "audit.html"));
+    });
+  }
 
   app.get("/api/local-config", (req, res) => {
     const remoteAddress = req.socket.remoteAddress?.toLowerCase() ?? "";
@@ -171,19 +174,17 @@ export function createApp(opts: AppOptions = {}) {
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Conformance-Run-ID", auditId);
 
-    let runId: string | undefined;
     let targetWebhookUrl = webhookUrl as string | undefined;
     let targetStateUrl = stateUrl as string | undefined;
-    if (demoTarget) {
-      runId = auditId;
-      const port = req.socket.localPort;
-      const base = `http://127.0.0.1:${port}/demo/${demoTarget}`;
-      targetWebhookUrl = `${base}/webhook?runId=${runId}`;
-      targetStateUrl = `${base}/__state?runId=${runId}`;
-    }
+    let sampleTarget: Awaited<ReturnType<typeof startSampleTarget>> | undefined;
 
     activeRuns++;
     try {
+      if (demoTarget) {
+        sampleTarget = await startSampleTarget(demoTarget);
+        targetWebhookUrl = sampleTarget.webhookUrl;
+        targetStateUrl = sampleTarget.stateUrl;
+      }
       console.log(`[audit ${auditId.slice(0, 8)}] started · ${demoTarget ? `${demoTarget} sample` : "custom target"}`);
       if (!demoTarget && !allowPrivateTargets) {
         assertHostedTargetPolicy(targetWebhookUrl, targetStateUrl);
@@ -217,7 +218,11 @@ export function createApp(opts: AppOptions = {}) {
       res.status(500).json({ error: err?.message ?? "Run failed" });
     } finally {
       activeRuns--;
-      if (runId && demoTarget) demoLedgers[demoTarget as "broken" | "fixed"].delete(runId);
+      try {
+        await sampleTarget?.close();
+      } catch (error) {
+        console.error("[sample cleanup]", error);
+      }
     }
   });
 
