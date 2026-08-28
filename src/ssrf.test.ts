@@ -10,8 +10,15 @@ async function boot(
   prefillTestKey?: string,
   allowKeylessSamples = true,
   paystackClientFactory?: any,
+  demoTestKey?: string,
 ) {
-  const app = createApp({ allowPrivateTargets, allowKeylessSamples, prefillTestKey, paystackClientFactory });
+  const app = createApp({
+    allowPrivateTargets,
+    allowKeylessSamples,
+    prefillTestKey,
+    paystackClientFactory,
+    demoTestKey,
+  });
   const server: Server = await new Promise((resolve) => {
     const s = app.listen(0, () => resolve(s));
   });
@@ -55,6 +62,26 @@ test("reviewer-facing samples require a test key and run the API lifecycle", asy
     const report = await supplied.json() as any;
     assert.equal(report.lifecycle.ran, true);
     assert.equal(report.checks.find((check: any) => check.id === "raw-body-hmac")?.status, "pass");
+  } finally {
+    await t.close();
+  }
+});
+
+test("a server-held demo key runs the sample without reaching the browser", async () => {
+  const t = await boot(
+    false,
+    undefined,
+    false,
+    fakePaystackClient,
+    "sk_test_server_held_fixture_00000000000",
+  );
+  try {
+    const response = await t.post({ demoTarget: "broken" });
+    assert.equal(response.status, 200);
+    const report = await response.json() as any;
+    assert.equal(report.lifecycle.ran, true);
+    assert.equal(report.checks.find((check: any) => check.id === "raw-body-hmac")?.status, "fail");
+    assert.doesNotMatch(JSON.stringify(report), /server_held_fixture/);
   } finally {
     await t.close();
   }

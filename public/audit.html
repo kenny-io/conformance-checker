@@ -565,11 +565,7 @@ function runConfiguredAudit() {
 }
 
 function runSample(target) {
-  const secretKey = $("#audit-key").value.trim();
-  if (!secretKey) {
-    $("#report").innerHTML = `<div class="error-panel"><strong>Add a Paystack test key.</strong>The sample uses it to create a real test transaction and sign the webhook probes.</div>`;
-    return;
-  }
+  const secretKey = $("#audit-key").value.trim() || undefined;
   return runAudit({ demoTarget: target, secretKey }, { type: "demo", target });
 }
 

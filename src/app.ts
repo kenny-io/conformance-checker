@@ -27,6 +27,7 @@ export function isPrivateTarget(raw: string): boolean {
 export interface AppOptions {
   allowPrivateTargets?: boolean;
   allowKeylessSamples?: boolean;
+  demoTestKey?: string;
   prefillTestKey?: string;
   paystackClientFactory?: RunOptions["paystackClientFactory"];
   serveStatic?: boolean;
@@ -57,6 +58,7 @@ export function assertHostedTargetPolicy(webhookUrl?: string, stateUrl?: string)
 export function createApp(opts: AppOptions = {}) {
   const allowPrivateTargets = opts.allowPrivateTargets ?? process.env.ALLOW_PRIVATE_TARGETS === "1";
   const allowKeylessSamples = opts.allowKeylessSamples ?? false;
+  const demoTestKey = opts.demoTestKey ?? process.env.PAYSTACK_DEMO_TEST_KEY;
   const prefillTestKey = opts.prefillTestKey ?? process.env.PAYSTACK_PREFILL_TEST_KEY;
   const serveStatic = opts.serveStatic ?? true;
   const app = express();
@@ -142,7 +144,8 @@ export function createApp(opts: AppOptions = {}) {
     if (demoTarget !== undefined && demoTarget !== "broken" && demoTarget !== "fixed") {
       return res.status(400).json({ error: "demoTarget must be \"broken\" or \"fixed\"." });
     }
-    if (demoTarget && !secretKey && !allowKeylessSamples) {
+    const effectiveSecretKey = demoTarget ? (secretKey || demoTestKey) : secretKey;
+    if (demoTarget && !effectiveSecretKey && !allowKeylessSamples) {
       return res.status(400).json({
         error: "Supply a Paystack test key to run the sample against a real test transaction.",
       });
@@ -189,7 +192,7 @@ export function createApp(opts: AppOptions = {}) {
     activeRuns++;
     try {
       if (demoTarget) {
-        sampleTarget = await startSampleTarget(demoTarget, secretKey);
+        sampleTarget = await startSampleTarget(demoTarget, effectiveSecretKey);
         targetWebhookUrl = sampleTarget.webhookUrl;
         targetStateUrl = sampleTarget.stateUrl;
       }
@@ -201,7 +204,7 @@ export function createApp(opts: AppOptions = {}) {
         );
       }
       const report = await run({
-        secretKey,
+        secretKey: effectiveSecretKey,
         webhookUrl: targetWebhookUrl,
         stateUrl: targetStateUrl,
         allowPrivateTargets: demoTarget ? true : allowPrivateTargets,

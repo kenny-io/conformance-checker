@@ -1053,7 +1053,7 @@ function renderSetup() {
               <label class="target-option">
                 <input type="radio" name="targetMode" value="reference" ${state.mode === "reference" ? "checked" : ""} />
                 <span class="target-mark" aria-hidden="true"></span>
-                <span><span class="target-name">Test the vulnerable sample</span><span class="target-description">Create a real Paystack test transaction, then see the checker catch raw-body and replay defects in a known-bad webhook.</span></span>
+                <span><span class="target-name">Test the vulnerable sample</span><span class="target-description">Use the preconfigured test account to create a real Paystack transaction and expose defects in a known-bad webhook.</span></span>
               </label>
               <label class="target-option">
                 <input type="radio" name="targetMode" value="custom" ${state.mode === "custom" ? "checked" : ""} />
@@ -1069,7 +1069,7 @@ function renderSetup() {
                 <div class="field-note" id="key-note">Creates the test transaction and signs the probes. It stays in memory and is omitted from the report.</div>
               </div>
 
-              <div class="reference-note" id="reference-note" ${state.mode === "reference" ? "" : "hidden"}>Your key creates the Paystack test transaction and signs events sent to the isolated sample. The sample intentionally contains the defects this audit is designed to catch.</div>
+              <div class="reference-note" id="reference-note" ${state.mode === "reference" ? "" : "hidden"}>The hosted sample uses a server-held Paystack test key. The key is never sent to your browser or included in the report.</div>
 
               <div class="target-fields" id="custom-target-fields" ${state.mode === "custom" ? "" : "hidden"}>
                 <div class="field">
@@ -1127,7 +1127,9 @@ function renderSetup() {
     $("#key-field").classList.toggle("has-error", live);
     $("#key-note").textContent = live
       ? "This checker accepts test keys only. Replace the live key with an sk_test_ key."
-      : "Creates the test transaction and signs the probes. It stays in memory and is omitted from the report.";
+      : customMode
+        ? "Creates the test transaction and signs the probes. It stays in memory and is omitted from the report."
+        : "Optional in sample mode. Leave this empty to use the server's preconfigured test account.";
     $("#custom-target-fields").hidden = !customMode;
     $("#reference-note").hidden = customMode;
     $("#phase-one-title").textContent = "Create a test transaction";
@@ -1136,7 +1138,7 @@ function renderSetup() {
       ? "Paystack supplies the test transaction evidence. The webhook defects are deliberately isolated in the sample."
       : "Your key is used only for test-mode API calls and signing probes. Live keys are refused.";
     $("#run-audit").textContent = state.mode === "reference" ? "Run sample audit" : "Audit my webhook";
-    $("#run-audit").disabled = live || !key.value.trim() || (customMode && !webhook.value.trim());
+    $("#run-audit").disabled = live || (customMode && (!key.value.trim() || !webhook.value.trim()));
 
     const endpointNote = $("#endpoint-note");
     const pointsToBrokenFixture = /\/demo\/broken\/webhook/i.test(webhook.value);

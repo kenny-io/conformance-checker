@@ -169,6 +169,15 @@ Each run creates and verifies an unpaid Paystack test transaction, then audits a
 isolated sample ledger. The flawed sample demonstrates raw-body and replay failures;
 the corrected sample demonstrates the expected controls.
 
+A hosted deployment can provide the sample key without exposing it to the browser:
+
+```bash
+PAYSTACK_DEMO_TEST_KEY=sk_test_…
+```
+
+This server-side key is used only for built-in samples. Custom webhook audits always
+use the key supplied by the developer.
+
 ## Safety
 
 - Keys beginning with `sk_live_` are rejected.
