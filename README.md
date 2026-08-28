@@ -1,4 +1,4 @@
-# Paystack Integration Conformance Checker
+# Paystack Webhook Conformance Checker
 
 Audit a Paystack webhook before it handles production traffic. The checker sends signed
 test events, exercises Paystack's test API when a test key is supplied, and reports what

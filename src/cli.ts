@@ -49,7 +49,7 @@ function wrap(text: string, indent = 8, width = 92): string {
 
 function print(report: RunReport) {
   console.log("");
-  console.log("  Paystack Integration Conformance Checker");
+  console.log("  Paystack Webhook Conformance Checker");
   console.log("  " + "─".repeat(70));
 
   if (report.lifecycle.ran) {

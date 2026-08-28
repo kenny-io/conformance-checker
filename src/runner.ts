@@ -95,7 +95,7 @@ export async function run(opts: RunOptions): Promise<RunReport> {
       if (customerCode) await client.createDedicatedAccount(customerCode);
 
       await client.createTransferRecipient({
-        name: "Conformance Checker",
+        name: "Webhook Conformance Checker",
         accountNumber: "0000000000",
         bankCode: "057",
       });

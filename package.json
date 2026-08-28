@@ -1,5 +1,5 @@
 {
-  "name": "paystack-conformance-checker",
+  "name": "paystack-webhook-conformance-checker",
   "version": "0.1.0",
   "private": true,
   "description": "Drives real Paystack test-mode traffic at your webhook URL and reports which money-lifecycle failure modes your integration mishandles.",
